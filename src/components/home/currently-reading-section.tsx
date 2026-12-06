@@ -5,11 +5,12 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { setBookState, removeBookState } from "@/lib/actions/reading-state";
-import { setBookStateWithCompletion } from "@/lib/actions/reading-session";
+import { setBookStateWithCompletion, needsStartDate } from "@/lib/actions/reading-session";
 import { addReadingNote } from "@/lib/actions/reading-notes";
 import { NoCover } from "@/components/no-cover";
 import { CompletionDatePicker } from "@/components/book/completion-date-picker";
 import { ReviewWizard } from "@/components/review/review-wizard";
+import { AuthorLinks } from "@/components/book/author-links";
 
 interface CurrentlyReadingBook {
   id: string;
@@ -59,7 +60,12 @@ function TrackSheet({
   const [mood, setMood] = useState<string | null>(null);
   const [pace, setPace] = useState<string | null>(null);
   const [showExtras, setShowExtras] = useState(false);
-  const [shareToBuddyRead, setShareToBuddyRead] = useState(false);
+  // On by default when the book is in an active buddy read: an update is
+  // what the buddy readers are there for. One tap turns it off.
+  const [shareToBuddyRead, setShareToBuddyRead] = useState(!!buddyReadId);
+  // Notes are private unless the reader turns this on. Progress is not
+  // covered by it — friends see page/percent either way.
+  const [shareNote, setShareNote] = useState(false);
   const [isPending, startTransition] = useTransition();
   const [success, setSuccess] = useState(false);
 
@@ -75,6 +81,7 @@ function TrackSheet({
     if (mood) formData.set("mood", mood);
     if (pace) formData.set("pace", pace);
     if (shareToBuddyRead && buddyReadId) formData.set("buddyReadId", buddyReadId);
+    formData.set("isPrivate", shareNote ? "false" : "true");
 
     startTransition(async () => {
       const result = await addReadingNote(formData);
@@ -111,16 +118,16 @@ function TrackSheet({
       />
 
       <div className="flex items-center gap-2">
-        <div className="flex rounded-lg border border-border overflow-hidden text-xs">
+        <div className="flex gap-0.5 rounded-full border border-foreground/10 bg-surface/70 p-0.5 text-xs">
           <button
             onClick={() => setPageMode("page")}
-            className={`px-2.5 py-1 ${pageMode === "page" ? "bg-accent text-black" : "text-muted"}`}
+            className={`rounded-full px-2.5 py-1 ${pageMode === "page" ? "bg-foreground/12 text-foreground font-semibold" : "text-muted"}`}
           >
             Page
           </button>
           <button
             onClick={() => setPageMode("percent")}
-            className={`px-2.5 py-1 ${pageMode === "percent" ? "bg-accent text-black" : "text-muted"}`}
+            className={`rounded-full px-2.5 py-1 ${pageMode === "percent" ? "bg-foreground/12 text-foreground font-semibold" : "text-muted"}`}
           >
             %
           </button>
@@ -151,11 +158,11 @@ function TrackSheet({
                 onClick={() => setMood(mood === m.key ? null : m.key)}
                 className={`rounded-full px-2.5 py-1 text-xs transition-all ${
                   mood === m.key
-                    ? "bg-neon-purple/20 text-neon-purple border border-neon-purple/30"
-                    : "bg-surface-alt text-muted border border-transparent hover:text-foreground"
+                    ? "bg-foreground/10 text-foreground font-semibold border border-foreground/35"
+                    : "bg-surface/70 text-muted border border-foreground/10 hover:text-foreground"
                 }`}
               >
-                {m.emoji} {m.label}
+                {m.label}
               </button>
             ))}
           </div>
@@ -177,6 +184,28 @@ function TrackSheet({
         </div>
       )}
 
+      {/* Share switch — off by default. */}
+      <label className="flex items-center gap-2 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={shareNote}
+          onChange={(e) => setShareNote(e.target.checked)}
+          className="sr-only peer"
+        />
+        <div className="relative w-8 h-4 flex-shrink-0 rounded-full bg-border peer-checked:bg-accent transition-colors">
+          <div className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white transition-transform ${shareNote ? "translate-x-4" : ""}`} />
+        </div>
+        <span className="text-xs text-muted">
+          {shareNote ? "Friends can see this note" : "Share this note with friends"}
+        </span>
+      </label>
+      {/* Spoiler reminder (Rebekah, 2026-12-05): plain text, not a callout box. */}
+      {shareNote && (
+        <p className="text-xs text-muted leading-snug -mt-1">
+          Please make sure this note doesn't include spoilers for anyone who hasn't read the book yet.
+        </p>
+      )}
+
       {buddyReadId && (
         <label className="flex items-center gap-2 cursor-pointer">
           <input
@@ -188,7 +217,9 @@ function TrackSheet({
           <div className="relative w-8 h-4 rounded-full bg-border peer-checked:bg-accent transition-colors">
             <div className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white transition-transform ${shareToBuddyRead ? "translate-x-4" : ""}`} />
           </div>
-          <span className="text-xs text-muted">Share to buddy read</span>
+          <span className="text-xs text-muted">
+            {shareToBuddyRead ? "Your buddy readers will see this update" : "Share with your buddy read"}
+          </span>
         </label>
       )}
 
@@ -196,7 +227,7 @@ function TrackSheet({
         <button
           onClick={handleSubmit}
           disabled={isPending || !noteText.trim()}
-          className="rounded-lg bg-accent px-4 py-1.5 text-xs font-semibold text-black disabled:opacity-50"
+          className="rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-black disabled:opacity-50"
         >
           {isPending ? "Saving..." : "Save"}
         </button>
@@ -214,6 +245,8 @@ function ReadingBookCard({ book, onReviewOpen }: {
   const [confirmAction, setConfirmAction] = useState<{ bookId: string; state: string; label: string } | null>(null);
   const [isPending, startTransition] = useTransition();
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+  // Offer a start date only when this book has none recorded yet.
+  const [askStartDate, setAskStartDate] = useState(false);
   const [pendingCompleteState, setPendingCompleteState] = useState<"completed" | "dnf" | null>(null);
   const [openStateDropdown, setOpenStateDropdown] = useState<string | null>(null);
   const stateDropdownRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -239,6 +272,8 @@ function ReadingBookCard({ book, onReviewOpen }: {
     // Completed/DNF → show date picker inline (no navigation)
     if (newState === "completed" || newState === "dnf") {
       setPendingCompleteState(newState as "completed" | "dnf");
+      setAskStartDate(false);
+      if (newState === "completed") needsStartDate(bookId).then(setAskStartDate);
       setDatePickerOpen(true);
       return;
     }
@@ -254,13 +289,17 @@ function ReadingBookCard({ book, onReviewOpen }: {
     executeStateChange(bookId, newState);
   }
 
-  function handleDateConfirm(date: string | null, precision: "exact" | "month" | "year" | null) {
+  function handleDateConfirm(
+    date: string | null,
+    precision: "exact" | "month" | "year" | null,
+    startedAt?: string | null
+  ) {
     setDatePickerOpen(false);
     if (!pendingCompleteState) return;
     const finalState = pendingCompleteState;
     setPendingCompleteState(null);
     startTransition(async () => {
-      await setBookStateWithCompletion(book.id, finalState, date, precision);
+      await setBookStateWithCompletion(book.id, finalState, date, precision, startedAt);
     });
     // Open review wizard via parent (survives this card's unmount)
     if (finalState === "completed") {
@@ -294,9 +333,9 @@ function ReadingBookCard({ book, onReviewOpen }: {
           reading-state dropdown can render outside the card bounds. The
           background image below has its own rounded clip. Outer wrapper gets
           z-50 when dropdown is open so it paints above the next sibling card. */}
-      <div className="relative rounded-xl currently-reading-card-base">
+      <div className="relative rounded-[18px] currently-reading-card-base">
         {book.coverImageUrl && (
-          <div className="absolute inset-0 overflow-hidden rounded-xl">
+          <div className="absolute inset-0 overflow-hidden rounded-[18px]">
             <Image
               src={book.coverImageUrl}
               alt=""
@@ -310,9 +349,18 @@ function ReadingBookCard({ book, onReviewOpen }: {
           </div>
         )}
         {!book.coverImageUrl && (
-          <div className="absolute inset-0 bg-gradient-to-br from-primary-dark to-primary rounded-xl" />
+          <div className="absolute inset-0 bg-gradient-to-br from-primary-dark to-accent rounded-[18px]" />
         )}
-        <div className="relative z-10 flex items-center gap-4 p-4">
+        {/* Design refresh 2026-11 (mirrors native-ios HomeView cardBodyV2):
+            a real progress bar instead of the % tag under the cover, ONE lime
+            action ("Update" = track progress), and the reading-state menu as
+            a solid blue pill.
+            Proportions (2026-11-16, later the same day): the slim version
+            looked thin beside the goal and streak tiles, so the card takes
+            their shell — 18px corners, 14px padding — with a larger cover,
+            a thicker bar, the percent as a heading-font number and taller
+            pills. Layout and behaviour are unchanged. */}
+        <div className="relative z-10 flex items-center gap-3 p-3.5 lg:gap-4 lg:p-4">
           <Link href={`/book/${book.slug || book.id}`} className="flex-shrink-0 relative">
             {book.coverImageUrl ? (
               <Image
@@ -325,54 +373,65 @@ function ReadingBookCard({ book, onReviewOpen }: {
             ) : (
               <NoCover title={book.title} className="h-[90px] w-[60px] lg:h-[140px] lg:w-[94px] shadow-xl" size="sm" />
             )}
-            {/* Progress pill — frosted glass overlay on cover */}
-            {book.progress != null && book.progress > 0 && (
-              <span className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums backdrop-blur-md bg-surface/50 border border-neon-purple/30 text-neon-purple shadow-[0_2px_12px_rgba(192,132,252,0.25)] whitespace-nowrap">
-                {book.progress}%
-              </span>
-            )}
           </Link>
           <div className="min-w-0 flex-1">
             <Link href={`/book/${book.slug || book.id}`}>
-              <h3 className="text-base font-bold book-header-text leading-snug">{book.title}</h3>
+              <h3 className="text-[17px] font-bold book-header-text leading-snug line-clamp-2">{book.title}</h3>
             </Link>
             {book.authors.length > 0 && (
-              <p className="mt-1 text-sm book-header-text-muted line-clamp-2">{book.authors.join(", ")}</p>
+              <p className="mt-0.5 text-[13px] lg:text-sm book-header-text-muted line-clamp-1"><AuthorLinks authors={book.authors} /></p>
             )}
+            {/* Progress bar — lime fill on a translucent track, % alongside */}
+            <div className="mt-2.5 flex items-center gap-2.5">
+              <div
+                className="h-2 flex-1 overflow-hidden rounded-full bg-foreground/15"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={book.progress ?? 0}
+                aria-label="Reading progress"
+              >
+                <div
+                  className="h-full rounded-full bg-accent"
+                  style={{ width: `${Math.max(0, Math.min(100, book.progress ?? 0))}%` }}
+                />
+              </div>
+              <span className={`tabular-nums whitespace-nowrap book-header-text ${book.progress ? "font-heading text-xl font-extrabold leading-none" : "text-[11px] font-bold opacity-50"}`}>
+                {book.progress ? `${book.progress}%` : "Not started"}
+              </span>
+            </div>
           </div>
-          {/* Action buttons — stacked on the right, equal width, fully opaque.
-              Visual language matches book page: rounded-xl with 2px border.
-              Narrow column (104px) so title/author have room to breathe. */}
-          <div className={`flex flex-col gap-1.5 flex-shrink-0 w-[104px] ${isPending ? "opacity-50" : ""}`}>
-            {/* Track Progress — solid blue rounded-xl. text-black in dark mode,
-                white in light mode (see globals.css `.track-progress-btn` override). */}
+          {/* Action buttons — stacked on the right, equal width. */}
+          <div className={`flex flex-col gap-2 flex-shrink-0 w-[100px] ${isPending ? "opacity-50" : ""}`}>
+            {/* Update — the one lime action. Black text on solid lime, always. */}
             <button
               onClick={() => setTrackingBookId(trackingBookId === book.id ? null : book.id)}
-              className="track-progress-btn w-full rounded-xl bg-neon-blue border-2 border-neon-blue px-2 py-1.5 text-[11px] font-semibold text-black shadow-sm hover:brightness-110 active:scale-[0.98] transition-all whitespace-nowrap"
+              className="w-full rounded-full bg-accent px-2 py-2.5 text-[13px] font-bold text-black hover:brightness-110 active:scale-[0.98] transition-all whitespace-nowrap flex items-center justify-center gap-1"
               title="Track progress"
+              aria-label="Track progress"
             >
-              Track Progress
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" aria-hidden>
+                <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              Update
             </button>
-            {/* Reading state split button — rounded-xl to match book page */}
+            {/* Reading state menu — solid blue (not grey: Rebekah 2026-11-16),
+                white text in both themes like the other solid-blue pills. */}
             <div className="relative flex w-full" ref={(el) => { stateDropdownRefs.current[book.id] = el; }}>
               <button
                 onClick={() => setOpenStateDropdown(openStateDropdown === book.id ? null : book.id)}
-                className="flex-1 min-w-0 rounded-l-xl bg-accent border-2 border-accent border-r-0 px-2 py-1.5 text-[11px] font-semibold text-black text-center whitespace-nowrap flex items-center justify-center hover:brightness-110 active:scale-[0.98] transition-all"
+                className="w-full rounded-full bg-[#0ea5e9] px-2 py-2.5 text-[13px] font-bold text-white whitespace-nowrap flex items-center justify-center gap-1 hover:brightness-110 active:scale-[0.98] transition-all"
                 title="Change reading state"
+                aria-haspopup="menu"
+                aria-expanded={openStateDropdown === book.id}
               >
                 Reading
-              </button>
-              <button
-                onClick={() => setOpenStateDropdown(openStateDropdown === book.id ? null : book.id)}
-                className="flex-shrink-0 rounded-r-xl bg-accent text-black border-2 border-accent border-l border-l-black/20 px-2 py-1.5 hover:brightness-110 active:scale-[0.98] transition-all"
-                title="Change reading state"
-              >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                   <polyline points="6 9 12 15 18 9" />
                 </svg>
               </button>
               {openStateDropdown === book.id && (
-                <div className="absolute right-0 top-full mt-2 z-50 w-full rounded-xl border border-border bg-surface shadow-xl overflow-hidden">
+                <div className="absolute right-0 top-full mt-2 z-50 w-full rounded-2xl border border-foreground/10 bg-surface/95 shadow-xl backdrop-blur-xl overflow-hidden">
                   <button
                     onClick={() => { setOpenStateDropdown(null); handleStateChange(book.id, "completed"); }}
                     className="w-full px-3 py-2 text-left text-[13px] font-medium text-foreground hover:bg-surface-alt transition-colors border-b border-border/50"
@@ -400,20 +459,20 @@ function ReadingBookCard({ book, onReviewOpen }: {
       </div>
       {/* Confirmation prompt for DNF / Pause */}
       {confirmAction && (
-        <div className="rounded-xl border border-border bg-surface p-3 mt-2 flex items-center justify-between gap-3">
+        <div className="rounded-[18px] border border-foreground/10 bg-surface/90 p-3 mt-2 flex items-center justify-between gap-3">
           <p className="text-sm text-foreground">
             Mark <strong className="font-semibold">{book.title}</strong> as {confirmAction.label}?
           </p>
           <div className="flex gap-2 flex-shrink-0">
             <button
               onClick={() => setConfirmAction(null)}
-              className="rounded-lg px-3 py-1.5 text-xs font-medium text-muted hover:text-foreground border border-border hover:bg-surface-alt transition-colors"
+              className="btn-glass px-3 py-1.5 text-xs"
             >
               Cancel
             </button>
             <button
               onClick={() => executeStateChange(confirmAction.bookId, confirmAction.state)}
-              className="rounded-lg px-3 py-1.5 text-xs font-semibold text-black bg-primary hover:brightness-110 transition-all"
+              className="rounded-full px-3 py-1.5 text-xs font-semibold text-black bg-accent hover:brightness-110 transition-all"
             >
               {confirmAction.label}
             </button>
@@ -430,6 +489,7 @@ function ReadingBookCard({ book, onReviewOpen }: {
         onClose={handleDateCancel}
         onConfirm={handleDateConfirm}
         label={pendingCompleteState === "dnf" ? "When did you stop reading?" : "When did you finish?"}
+        askStartDate={askStartDate && pendingCompleteState === "completed"}
       />
     </div>
   );
@@ -453,7 +513,7 @@ export function CurrentlyReadingSection({ books }: { books: CurrentlyReadingBook
         <p className="text-lg font-semibold text-foreground/80">Nothing on the nightstand</p>
         <p className="mt-1 text-sm text-muted">
           Pick a book from your TBR or{" "}
-          <Link href="/search" className="text-link hover:text-link/80">
+          <Link href="/search" className="text-neon-blue hover:text-neon-blue/80">
             search for something new
           </Link>
         </p>
@@ -479,7 +539,7 @@ export function CurrentlyReadingSection({ books }: { books: CurrentlyReadingBook
       {!showAll && books.length > 3 && (
         <button
           onClick={() => setShowAll(true)}
-          className="w-full text-center text-xs text-link hover:text-link/80 transition-colors py-2"
+          className="w-full text-center text-xs text-neon-blue hover:text-neon-blue/80 transition-colors py-2"
         >
           Show all ({books.length})
         </button>

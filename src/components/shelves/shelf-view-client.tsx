@@ -1,10 +1,12 @@
 "use client";
 
+import { bookMatchesGenreFilter, genreGroupCounts } from "@/lib/genre-groups";
 import { useState, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { NoCover } from "@/components/no-cover";
 import type { ShelfBook } from "@/lib/queries/shelves";
+import { AuthorLinks } from "@/components/book/author-links";
 
 type SortKey = "position" | "title" | "author" | "userRating" | "overallRating" | "pubYear" | "pages" | "dateAdded";
 
@@ -82,16 +84,22 @@ export function ShelfViewClient({ books: initialBooks, accentColor, userAvatarUr
         counts.set(g, (counts.get(g) ?? 0) + 1);
       }
     }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([name]) => name);
+    // Umbrella groups ("Military") first; a same-named plain genre folds in.
+    const groups = genreGroupCounts(initialBooks.map((b) => b.genres)).map((g) => g.name);
+    return [
+      ...groups,
+      ...Array.from(counts.entries())
+        .filter(([name]) => !groups.includes(name))
+        .sort((a, b) => b[1] - a[1])
+        .map(([name]) => name),
+    ];
   }, [initialBooks]);
 
   // Apply filters then sort
   const displayBooks = useMemo(() => {
     let filtered = initialBooks;
     if (genreFilter) {
-      filtered = filtered.filter((b) => b.genres.includes(genreFilter));
+      filtered = filtered.filter((b) => bookMatchesGenreFilter(b.genres, genreFilter));
     }
     if (ownershipFilter === "owned") {
       filtered = filtered.filter((b) => b.ownedFormats.length > 0);
@@ -141,7 +149,7 @@ export function ShelfViewClient({ books: initialBooks, accentColor, userAvatarUr
             {isOwner && editHref && (
               <Link
                 href={editHref}
-                className="ml-auto flex items-center gap-1 text-xs text-link hover:text-link/80 transition-colors"
+                className="ml-auto flex items-center gap-1 text-xs text-neon-blue hover:text-neon-blue/80 transition-colors"
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
@@ -188,7 +196,7 @@ export function ShelfViewClient({ books: initialBooks, accentColor, userAvatarUr
               {hasFilters && (
                 <button
                   onClick={() => { setGenreFilter(""); setOwnershipFilter(""); }}
-                  className="text-[10px] text-link hover:text-link/80"
+                  className="text-[10px] text-neon-blue hover:text-neon-blue/80"
                 >
                   Clear filters
                 </button>
@@ -295,7 +303,7 @@ function BookOnShelf({ book, userAvatarUrl, maxWidth }: { book: ShelfBook; userA
         {book.title}
       </p>
       <p className="text-[10px] text-muted truncate">
-        {book.authors.join(", ")}
+        <AuthorLinks authors={book.authors} nested />
       </p>
     </Link>
   );

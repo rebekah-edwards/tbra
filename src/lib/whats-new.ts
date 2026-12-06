@@ -27,6 +27,44 @@ export type WhatsNewNote = {
 
 export const WHATS_NEW_NOTES: WhatsNewNote[] = [
   {
+    // Build 25 (TestFlight, Dec 2026): Wrapped + reactions + notifications.
+    // Wrapped wording per Rebekah 2026-12-05: "December 7 through December 31".
+    build: 25,
+    title: "What's new in 1.1",
+    items: [
+      {
+        icon: "sparkles",
+        heading: "tbr*a Wrapped",
+        body: "Your 2026 in books, December 7 through December 31. Watch it, save it, share it or post it as a video.",
+      },
+      {
+        icon: "face.smiling",
+        heading: "Reactions",
+        body: "React to friends' activity with ❤️ 😮 👀 👏, and get notified when someone reacts to yours.",
+      },
+      {
+        icon: "bell.badge",
+        heading: "Notifications",
+        body: "Streak reminders and a heads-up when a friend finishes a book. Pick which ones in Settings.",
+      },
+      {
+        icon: "square.and.arrow.down",
+        heading: "Share your review",
+        body: "Five new designs for your review, saved straight to your photos.",
+      },
+      {
+        icon: "person.crop.circle",
+        heading: "Reviewer profiles",
+        body: "Tap a reviewer's name to see their profile.",
+      },
+      {
+        icon: "line.3.horizontal.decrease.circle",
+        heading: "Military, and owned books first",
+        body: "Filter by Military, and Pick From Your Shelf now picks books you own first.",
+      },
+    ],
+  },
+  {
     // Build 24 = App Store 1.1 (2026-11-27). Same app as TestFlight 23, but
     // App Store readers come from 1.0 (build 20) and never saw 22's note, so
     // this one carries 22 + 23. Wording approved by Rebekah.

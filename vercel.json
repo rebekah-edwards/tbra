@@ -1,5 +1,7 @@
 {
-  "regions": ["iad1"],
+  "regions": [
+    "iad1"
+  ],
   "functions": {
     "src/app/api/discover/route.ts": {
       "maxDuration": 30
@@ -9,12 +11,23 @@
     },
     "src/app/api/admin/**/route.ts": {
       "maxDuration": 30
+    },
+    "src/app/api/cron/notifications/route.ts": {
+      "maxDuration": 300
     }
   },
   "crons": [
     {
       "path": "/api/cron/keep-warm",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/seo-index",
+      "schedule": "30 10 * * *"
+    },
+    {
+      "path": "/api/cron/notifications",
+      "schedule": "30 * * * *"
     }
   ]
 }

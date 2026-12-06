@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
+import { WrappedButton } from "@/components/wrapped/wrapped-story";
 import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isPremium, isAdmin } from "@/lib/auth";
+import { getMissingBookMetadata } from "@/lib/queries/missing-book-metadata";
+import { getCustomGoals, getLibraryGenres } from "@/lib/queries/custom-goals";
 
 export const metadata: Metadata = {
   title: "Reading Stats | The Based Reader App",
@@ -22,6 +25,7 @@ import {
   getFictionNonfictionSplit,
 } from "@/lib/queries/stats-detailed";
 import { StatsClient } from "./stats-client";
+import { getDisplayPrefs } from "@/lib/queries/display-prefs";
 
 export default async function StatsPage({
   searchParams,
@@ -67,12 +71,44 @@ export default async function StatsPage({
     getFictionNonfictionSplit(session.userId, selectedYear),
   ]);
 
+  const display = await getDisplayPrefs(session.userId);
+
+  // How many of this year's reads lack a page count / audio length — drives
+  // the warning icons (admins → /admin/book-metadata).
+  // Based Readers see the same warning, counting only books they haven't
+  // entered a number for yet; theirs link to /stats/missing.
+  const admin = isAdmin(session);
+  const adminMissing =
+    (admin || isPremium(session)) && selectedYear !== undefined
+      ? await getMissingBookMetadata(session.userId, selectedYear).then((m) => ({
+          year: selectedYear,
+          pages: admin ? m.pages.length : m.pages.filter((b) => !b.ownPages).length,
+          audio: admin ? m.audio.length : m.audio.filter((b) => !b.ownMinutes).length,
+          personal: !admin,
+        }))
+      : null;
+
+  // Premium custom goals — per year, so not shown on All Time.
+  const premium = isPremium(session);
+  const [customGoals, libraryGenres] =
+    premium && selectedYear !== undefined
+      ? await Promise.all([
+          getCustomGoals(session.userId, selectedYear),
+          selectedYear === currentYear ? getLibraryGenres(session.userId) : Promise.resolve([]),
+        ])
+      : [[], []];
+
   return (
+    <>
+    {/* Reopen Wrapped any time while it's available. */}
+    <div className="mb-6"><WrappedButton /></div>
     <StatsClient
       year={yearLabel}
       currentYear={currentYear}
-      goal={goal}
+      // Hidden by the reader (Settings → Display): hidden here too.
+      goal={display.hideGoal ? null : goal}
       streak={streak}
+      hideStreak={display.hideStreak}
       booksByMonth={booksByMonth}
       booksByYear={booksByYear}
       pagesByMonth={pagesByMonth}
@@ -83,6 +119,11 @@ export default async function StatsPage({
       pageStats={pageStats}
       minutesListened={minutesListened}
       fictionSplit={fictionSplit}
+      premium={premium}
+      customGoals={customGoals}
+      libraryGenres={libraryGenres}
+      adminMissing={adminMissing}
     />
+    </>
   );
 }

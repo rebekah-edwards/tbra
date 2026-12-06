@@ -9,12 +9,20 @@ export interface NotificationPrefs {
   emailNewFollower: boolean;
   emailNewCorrection: boolean;
   emailWeeklyDigest: boolean;
+  pushStreak: boolean;
+  pushFriendFinished: boolean;
+  pushReactions: boolean;
+  pushWrapped: boolean;
 }
 
 const DEFAULTS: NotificationPrefs = {
   emailNewFollower: true,
   emailNewCorrection: true,
   emailWeeklyDigest: false,
+  pushStreak: true,
+  pushFriendFinished: true,
+  pushReactions: true,
+  pushWrapped: true,
 };
 
 export async function getNotificationPreferences(
@@ -30,6 +38,10 @@ export async function getNotificationPreferences(
     emailNewFollower: row.emailNewFollower,
     emailNewCorrection: row.emailNewCorrection,
     emailWeeklyDigest: row.emailWeeklyDigest,
+    pushStreak: row.pushStreak ?? true,
+    pushFriendFinished: row.pushFriendFinished ?? true,
+    pushReactions: row.pushReactions ?? true,
+    pushWrapped: row.pushWrapped ?? true,
   };
 }
 
@@ -56,6 +68,10 @@ export async function updateNotificationPreferences(
       emailNewFollower: prefs.emailNewFollower ?? DEFAULTS.emailNewFollower,
       emailNewCorrection: prefs.emailNewCorrection ?? DEFAULTS.emailNewCorrection,
       emailWeeklyDigest: prefs.emailWeeklyDigest ?? DEFAULTS.emailWeeklyDigest,
+      pushStreak: prefs.pushStreak ?? DEFAULTS.pushStreak,
+      pushFriendFinished: prefs.pushFriendFinished ?? DEFAULTS.pushFriendFinished,
+      pushReactions: prefs.pushReactions ?? DEFAULTS.pushReactions,
+      pushWrapped: prefs.pushWrapped ?? DEFAULTS.pushWrapped,
       updatedAt: now,
     });
   }

@@ -31,53 +31,77 @@ export function ReviewSummary({
       {/* Top reviews (compact, clickable) */}
       {data.topReviews.length > 0 && (
         <div className="space-y-2.5">
-          {data.topReviews.map((review) => (
-            <Link
-              key={review.id}
-              href={`/book/${bookSlug || bookId}/reviews#review-${review.id}`}
-              className="block rounded-lg bg-surface-alt border border-border/50 p-3 space-y-1.5 hover:border-border transition-colors"
-            >
-              {/* Header: avatar + name + stars */}
-              <div className="flex items-center gap-2.5">
-                <div className={`flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold overflow-hidden ${
-                  review.isAnonymous
-                    ? "bg-surface-alt"
-                    : review.avatarUrl
-                      ? ""
-                      : "text-black"
-                }`} style={!review.isAnonymous && !review.avatarUrl ? { backgroundColor: "#a3e635" } : undefined}>
-                  {review.isAnonymous ? (
-                    <Image src="/logo.png" alt="tbr*a" width={28} height={28} className="w-full h-full object-cover" />
-                  ) : review.avatarUrl ? (
-                    <Image src={review.avatarUrl} alt="" width={28} height={28} className="w-full h-full object-cover" loading="lazy" />
-                  ) : (
-                    getInitials(review.displayName)
-                  )}
-                </div>
-                <span className={`text-sm font-medium truncate flex-1 ${
-                  review.isAnonymous ? "text-muted italic" : "text-foreground"
-                }`}>
-                  {review.isAnonymous
-                    ? "Anonymous"
-                    : review.displayName || (review.username ? `@${review.username}` : "tbr*a reader")}
-                </span>
-                {review.overallRating != null && (
-                  <div className="flex items-center gap-1.5 flex-shrink-0">
-                    <StarRow rating={review.overallRating} size={14} />
-                    <span className="text-xs font-semibold text-foreground">
-                      {review.overallRating % 0.5 !== 0
-                        ? review.overallRating.toFixed(2)
-                        : review.overallRating.toFixed(1)}
-                    </span>
-                  </div>
+          {data.topReviews.map((review) => {
+            const profileHref = !review.isAnonymous && review.username ? `/u/${review.username}` : null;
+            const avatar = (
+              <div className={`flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold overflow-hidden ${
+                review.isAnonymous
+                  ? "bg-surface-alt"
+                  : review.avatarUrl
+                    ? ""
+                    : "text-black"
+              }`} style={!review.isAnonymous && !review.avatarUrl ? { backgroundColor: "#a3e635" } : undefined}>
+                {review.isAnonymous ? (
+                  <Image src="/logo.png" alt="tbr*a" width={28} height={28} className="w-full h-full object-cover" />
+                ) : review.avatarUrl ? (
+                  <Image src={review.avatarUrl} alt="" width={28} height={28} className="w-full h-full object-cover" loading="lazy" />
+                ) : (
+                  getInitials(review.displayName)
                 )}
               </div>
-              {/* Truncated plain text */}
-              <p className="text-xs text-foreground/70 leading-relaxed line-clamp-2">
-                {review.reviewTextPlain}
-              </p>
-            </Link>
-          ))}
+            );
+            const name = review.isAnonymous
+              ? "Anonymous"
+              : review.displayName || (review.username ? `@${review.username}` : "tbr*a reader");
+            return (
+              // The whole card opens the review (stretched link); the reviewer
+              // sits above it and opens their profile. A link can't nest inside
+              // another link, which is why names used to go nowhere.
+              <div
+                key={review.id}
+                className="relative rounded-2xl border border-foreground/10 bg-surface/80 p-3 space-y-1.5 hover:border-foreground/25 transition-colors"
+              >
+                {/* Header: avatar + name + stars */}
+                <div className="flex items-center gap-2.5">
+                  {profileHref ? (
+                    <Link href={profileHref} className="relative z-10 flex items-center gap-2.5 min-w-0 flex-1 group">
+                      {avatar}
+                      <span className="text-sm font-medium truncate text-foreground group-hover:text-neon-blue transition-colors">
+                        {name}
+                      </span>
+                    </Link>
+                  ) : (
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      {avatar}
+                      <span className={`text-sm font-medium truncate ${review.isAnonymous ? "text-muted italic" : "text-foreground"}`}>
+                        {name}
+                      </span>
+                    </div>
+                  )}
+                  {review.overallRating != null && (
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <StarRow rating={review.overallRating} size={14} />
+                      <span className="text-xs font-semibold text-foreground">
+                        {review.overallRating % 0.5 !== 0
+                          ? review.overallRating.toFixed(2)
+                          : review.overallRating.toFixed(1)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                {/* Plain text, clamped on screen but complete in the HTML */}
+                <Link
+                  href={`/book/${bookSlug || bookId}/reviews#review-${review.id}`}
+                  className="block after:absolute after:inset-0 after:rounded-2xl after:content-['']"
+                  aria-label={`Read ${name}'s review`}
+                >
+                  <p className="text-[13px] text-foreground/75 leading-relaxed line-clamp-6">
+                    {review.reviewTextPlain}
+                  </p>
+                </Link>
+              </div>
+            );
+          })}
         </div>
       )}
 

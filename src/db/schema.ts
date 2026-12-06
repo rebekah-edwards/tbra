@@ -667,6 +667,23 @@ export const readingNotes = sqliteTable("reading_notes", {
   index("reading_notes_user_book_idx").on(table.userId, table.bookId),
 ]);
 
+// ─── Home friend-feed reactions (2026-12-05) ───
+// One per reader per feed item. target_key = "<type>:<ownerId>:<bookId>"
+// (feed items have no row id of their own); target_user_id = the owner.
+
+export const feedReactions = sqliteTable("feed_reactions", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  userId: text("user_id").notNull().references(() => users.id),
+  targetKey: text("target_key").notNull(),
+  targetUserId: text("target_user_id").notNull().references(() => users.id),
+  reaction: text("reaction").notNull(),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+}, (table) => [
+  uniqueIndex("feed_reactions_user_target").on(table.userId, table.targetKey),
+  index("feed_reactions_target").on(table.targetKey),
+]);
+
 // ─── User reading preferences ───
 
 export const userReadingPreferences = sqliteTable("user_reading_preferences", {
@@ -802,7 +819,28 @@ export const userNotificationPreferences = sqliteTable("user_notification_prefer
   emailNewCorrection: integer("email_new_correction", { mode: "boolean" }).notNull().default(true),
   emailWeeklyDigest: integer("email_weekly_digest", { mode: "boolean" }).notNull().default(false),
   updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+  // Push switches (2026-12-05), all on by default.
+  pushStreak: integer("push_streak", { mode: "boolean" }).notNull().default(true),
+  pushFriendFinished: integer("push_friend_finished", { mode: "boolean" }).notNull().default(true),
+  pushReactions: integer("push_reactions", { mode: "boolean" }).notNull().default(true),
+  pushWrapped: integer("push_wrapped", { mode: "boolean" }).notNull().default(true),
 });
+
+// Who has opened Wrapped, per year — the 12/7 reminder skips them.
+export const wrappedViews = sqliteTable("wrapped_views", {
+  userId: text("user_id").notNull().references(() => users.id),
+  year: integer("year").notNull(),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+}, (table) => [primaryKey({ columns: [table.userId, table.year] })]);
+
+// Send log for scheduled notifications: (user, kind, key) is sent at most once.
+export const notificationSends = sqliteTable("notification_sends", {
+  userId: text("user_id").notNull(),
+  kind: text("kind").notNull(),
+  key: text("key").notNull(),
+  sentAt: text("sent_at").notNull().default(sql`(datetime('now'))`),
+}, (table) => [primaryKey({ columns: [table.userId, table.kind, table.key] })]);
 
 // ─── Blocked OpenLibrary keys (prevent re-import of deleted junk) ───
 
@@ -867,6 +905,22 @@ export const userNotifications = sqliteTable("user_notifications", {
   createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
 }, (table) => [
   index("user_notifications_user_idx").on(table.userId),
+]);
+
+// ─── Push devices (2026-12-05) ───
+// One row per device token (APNs for now). environment = 'sandbox' for Debug
+// builds, 'production' for TestFlight / App Store — they use different APNs
+// hosts. Tokens APNs reports as dead are deleted on send.
+
+export const pushDevices = sqliteTable("push_devices", {
+  token: text("token").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id),
+  platform: text("platform").notNull().default("ios"),
+  environment: text("environment").notNull().default("production"),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+}, (table) => [
+  index("push_devices_user_idx").on(table.userId),
 ]);
 
 // ─── Author accounts (2026-11-25) ───

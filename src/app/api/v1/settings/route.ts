@@ -8,6 +8,7 @@ import { getUserReadingPreferences } from "@/lib/queries/reading-preferences";
 import { getNotificationPreferences } from "@/lib/actions/notification-preferences";
 import { getHiddenBooks } from "@/lib/actions/hidden-books";
 import { canonicalizeWarning } from "@/lib/content-warnings/vocabulary";
+import { setDisplayPrefs } from "@/lib/queries/display-prefs";
 
 /** JSON-array column → string[]; legacy single value → [value]; null → []. */
 function parseMaybeArray(raw: string | null | undefined): string[] {
@@ -95,6 +96,8 @@ export async function GET(req: Request) {
       textSize: rawPrefs?.textSize ?? null,
       hasPrefsRow: rawPrefs != null,
     },
+    // Reading goal / streak switched off by the reader.
+    display: { hideGoal: !!rawPrefs?.hideGoal, hideStreak: !!rawPrefs?.hideStreak },
     location: userRow?.location ?? "",
     locationVisibility: userRow?.locationVisibility ?? "public",
     email: userRow?.email ?? "",
@@ -105,7 +108,9 @@ export async function GET(req: Request) {
  * PATCH /api/v1/settings — one of:
  *  { categoryId, maxTolerance }             (content comfort zone)
  *  { customWarnings: string[] }             (topics to avoid, canonicalized)
- *  { notifications: { emailNewFollower?, emailNewCorrection?, emailWeeklyDigest? } }
+ *  { notifications: { emailNewFollower?, emailNewCorrection?, emailWeeklyDigest?,
+ *                     pushStreak?, pushFriendFinished?, pushReactions?, pushWrapped? } }
+ *  { display: { hideGoal?: boolean, hideStreak?: boolean } }   (hide goal / streak)
  * Same writes as the web actions.
  */
 export async function PATCH(req: Request) {
@@ -127,6 +132,18 @@ export async function PATCH(req: Request) {
     return jsonOk({});
   }
 
+  if (body.display && typeof body.display === "object") {
+    const d = body.display as Record<string, unknown>;
+    if (typeof d.hideGoal !== "boolean" && typeof d.hideStreak !== "boolean") {
+      return jsonError("No valid display keys.", 400);
+    }
+    const display = await setDisplayPrefs(user.userId, {
+      hideGoal: typeof d.hideGoal === "boolean" ? d.hideGoal : undefined,
+      hideStreak: typeof d.hideStreak === "boolean" ? d.hideStreak : undefined,
+    });
+    return jsonOk({ display });
+  }
+
   if (Array.isArray(body.customWarnings)) {
     const warnings = canonicalizeWarnings(
       body.customWarnings.filter((w: unknown): w is string => typeof w === "string")
@@ -140,7 +157,10 @@ export async function PATCH(req: Request) {
   }
 
   if (body.notifications && typeof body.notifications === "object") {
-    const allowed = ["emailNewFollower", "emailNewCorrection", "emailWeeklyDigest"] as const;
+    const allowed = [
+      "emailNewFollower", "emailNewCorrection", "emailWeeklyDigest",
+      "pushStreak", "pushFriendFinished", "pushReactions", "pushWrapped",
+    ] as const;
     const prefs: Record<string, boolean> = {};
     for (const key of allowed) {
       if (typeof body.notifications[key] === "boolean") prefs[key] = body.notifications[key];
@@ -160,6 +180,10 @@ export async function PATCH(req: Request) {
         emailNewFollower: prefs.emailNewFollower ?? true,
         emailNewCorrection: prefs.emailNewCorrection ?? true,
         emailWeeklyDigest: prefs.emailWeeklyDigest ?? false,
+        pushStreak: prefs.pushStreak ?? true,
+        pushFriendFinished: prefs.pushFriendFinished ?? true,
+        pushReactions: prefs.pushReactions ?? true,
+        pushWrapped: prefs.pushWrapped ?? true,
         updatedAt: now,
       });
     }
