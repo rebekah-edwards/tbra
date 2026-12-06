@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { WrappedButton } from "@/components/wrapped/wrapped-story";
 import { redirect } from "next/navigation";
 import { getCurrentUser, isPremium, isAdmin } from "@/lib/auth";
 import { getMissingBookMetadata } from "@/lib/queries/missing-book-metadata";
@@ -98,6 +99,9 @@ export default async function StatsPage({
       : [[], []];
 
   return (
+    <>
+    {/* Reopen Wrapped any time while it's available. */}
+    <div className="mb-6"><WrappedButton /></div>
     <StatsClient
       year={yearLabel}
       currentYear={currentYear}
@@ -120,5 +124,6 @@ export default async function StatsPage({
       libraryGenres={libraryGenres}
       adminMissing={adminMissing}
     />
+    </>
   );
 }

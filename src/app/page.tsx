@@ -49,6 +49,7 @@ import { ReadingGoalCard } from "@/components/home/reading-goal-card";
 import { ReadingStreakCard } from "@/components/home/reading-streak-card";
 import { HomeStarterCard } from "@/components/home/home-starter-card";
 import { TbrSuggestionCard } from "@/components/home/tbr-suggestion-card";
+import { WrappedAutoOpen } from "@/components/wrapped/wrapped-story";
 import { UpNextShelf } from "@/components/home/up-next-shelf";
 import { CurrentlyReadingSection } from "@/components/home/currently-reading-section";
 import { BecauseYouLiked } from "@/components/home/because-you-liked";
@@ -294,6 +295,9 @@ export default async function Home() {
         </section>
       )}
       </div>
+
+      {/* tbr*a Wrapped opens itself once when it's available (2026-12-07 →). */}
+      <WrappedAutoOpen />
 
       <section className="lg:max-w-lg lg:mx-auto">
         <SectionHeading>Pick From Your Shelf</SectionHeading>
