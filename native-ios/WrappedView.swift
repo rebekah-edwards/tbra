@@ -334,6 +334,9 @@ struct WrappedStoryView: View {
     @State private var working = false
     @State private var videoURL: URL?
     @State private var dragY: CGFloat = 0
+    /// Finger down on the slide = paused (Instagram behavior).
+    @State private var holding = false
+    @State private var pressBeganAt: Date?
 
     private static let slideSeconds = 6.0
     private let tick = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
@@ -426,13 +429,22 @@ struct WrappedStoryView: View {
             // Tap zones: left third back, the rest forward.
             HStack(spacing: 0) {
                 Color.clear.contentShape(Rectangle()).frame(maxWidth: .infinity)
-                    .onTapGesture { go(-1) }
+                    .onTapGesture { tap(-1) }
                 Color.clear.contentShape(Rectangle()).frame(maxWidth: .infinity)
-                    .onTapGesture { go(1) }
+                    .onTapGesture { tap(1) }
                 Color.clear.contentShape(Rectangle()).frame(maxWidth: .infinity)
-                    .onTapGesture { go(1) }
+                    .onTapGesture { tap(1) }
             }
         }
+        // Press and hold pauses; release resumes (like Instagram stories).
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    if pressBeganAt == nil || !holding { pressBeganAt = Date() }
+                    holding = true
+                }
+                .onEnded { _ in holding = false }
+        )
         .animation(.easeInOut(duration: 0.25), value: currentKey)
         .padding(.top, 6)
     }
@@ -482,11 +494,17 @@ struct WrappedStoryView: View {
     // MARK: - Clock
 
     private func advanceClock() {
-        guard !working, dragY == 0, currentImage != nil, !slides.isEmpty else { return }
+        guard !working, !holding, dragY == 0, currentImage != nil, !slides.isEmpty else { return }
         progress += 0.05 / Self.slideSeconds
         if progress >= 1 {
             if index < slides.count - 1 { go(1) } else { progress = 1 }
         }
+    }
+
+    /// A tap moves; a release after holding (a pause) does not.
+    private func tap(_ delta: Int) {
+        if let t = pressBeganAt, Date().timeIntervalSince(t) > 0.35 { return }
+        go(delta)
     }
 
     private func go(_ delta: Int) {
