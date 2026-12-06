@@ -56,7 +56,8 @@ function CoverImg({ src, w, h, title, r = 16 }: { src: string | null | undefined
 }
 
 function CoverWall({ urls, covers }: { urls: string[]; covers: Covers }) {
-  const list = urls.slice(0, 9);
+  // Only covers that actually loaded — a failed fetch would leave a blank tile.
+  const list = urls.filter((u) => covers.get(u)).slice(0, 9);
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 22, width: 3 * 236 + 2 * 22, justifyContent: "center" }}>
       {list.map((u, i) => (
@@ -309,7 +310,7 @@ function slide(key: WrappedSlide, d: WrappedData, covers: Covers): ReactElement 
             <div style={{ display: "flex", marginTop: 30, fontFamily: "Outfit", fontSize: 130, fontWeight: 700, textAlign: "center", lineHeight: 1.0 }}>{`${d.numbers.books} books.`}</div>
             <div style={{ display: "flex", marginTop: 16, fontFamily: "Outfit", fontSize: 76, fontWeight: 700, textAlign: "center", color: PURPLE, lineHeight: 1.1 }}>{d.readerType.title}</div>
             <div style={{ display: "flex", gap: 22, marginTop: 110 }}>
-              {d.covers.slice(0, 4).map((u, i) => <CoverImg key={i} src={covers.get(u)} w={200} h={300} />)}
+              {d.covers.filter((u) => covers.get(u)).slice(0, 4).map((u, i) => <CoverImg key={i} src={covers.get(u)} w={200} h={300} />)}
             </div>
             <div style={{ display: "flex", marginTop: 110, fontSize: 46, color: MUTED, textAlign: "center" }}>Know what&apos;s in a book. Find your next read on tbr*a.</div>
           </div>
@@ -361,8 +362,8 @@ function Summary({ d, covers }: { d: WrappedData; covers: Covers }): ReactElemen
 /** Which cover URLs a slide draws (fetched as data URIs before rendering). */
 function coversFor(key: string, d: WrappedData): string[] {
   switch (key) {
-    case "intro": return d.covers.slice(0, 9);
-    case "outro": return d.covers.slice(0, 4);
+    case "intro": return d.covers.slice(0, 12);
+    case "outro": return d.covers.slice(0, 8);
     case "fivestar": return d.fiveStar.slice(0, 9).map((b) => b.cover ?? "");
     case "content": return d.content?.mostIntense?.cover ? [d.content.mostIntense.cover] : [];
     case "summary": return (d.fiveStar.length ? d.fiveStar.map((b) => b.cover ?? "") : d.covers).slice(0, 5);

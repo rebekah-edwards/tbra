@@ -84,6 +84,8 @@ Auto-refill is **off** for existing books. Enrichment's Phase 4 cover cascade on
 - **ENRICHMENT_PAUSED** in `.env.local`: set to `"true"` to halt all enrichment when quotas are exhausted. Currently `false`.
 
 ## SEO indexing: the core set (added 2026-11-16)
+**Read `docs/seo-playbook.md` first** — the history (what broke, every fix, dated) and the
+rules for building any new site/app web surface so it doesn't happen again.
 Google dropped the site to ONE indexed page (the homepage) after ~104K templated URLs were submitted on a domain with almost no authority. Since then only a small **core set** is offered for indexing; it is meant to GROW as Google accepts it.
 - **`seo_index_books`** (Turso table, `book_id` PK) holds the core set: books a reader has shelved or reviewed AND whose page is complete (cover, description ≥ 200 chars, ≥ 6 content ratings that are not "No evidence found"/"No information found", public, English, valid slug). Thresholds are `CORE_GATE` in `src/lib/seo/core-set.ts` — loosen them there to grow the set.
 - **Rebuilt daily** by the Vercel cron `/api/cron/seo-index` (10:30 UTC, needs `CRON_SECRET`); by hand: `npx tsx scripts/seo-index-recompute.ts [--dry-run|--force]`. It writes only changed rows and refuses a >30% shrink without `--force`. The table is derived data and is NOT part of sync-pull/push.

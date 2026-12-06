@@ -333,13 +333,22 @@ export async function getWrapped(userId: string, year = WRAPPED_YEAR): Promise<W
       }
     : null;
 
-  // ── Cover wall: newest finishes first ──
-  const covers = [...reads]
-    .sort((a, b) => b.completionDate.localeCompare(a.completionDate))
+  // ── Cover wall: a smattering from across the whole year ──
+  // Evenly spaced picks through the year's finishes (Jan → Dec), then a
+  // shuffle seeded by reader + year, so it looks random but is the SAME on
+  // every render: the story, the downloads and the video all match.
+  const chronological = [...reads]
+    .sort((a, b) => a.completionDate.localeCompare(b.completionDate))
     .map((r) => s(bookById.get(r.bookId)?.cover))
     .filter((c): c is string => !!c)
-    .filter((c, i, arr) => arr.indexOf(c) === i)
-    .slice(0, 12);
+    .filter((c, i, arr) => arr.indexOf(c) === i);
+  const want = Math.min(12, chronological.length);
+  const spread: string[] = [];
+  for (let i = 0; i < want; i++) {
+    const idx = Math.floor(((i + 0.5) * chronological.length) / want);
+    spread.push(chronological[Math.min(idx, chronological.length - 1)]);
+  }
+  const covers = seededShuffle(spread, `${userId}:${year}`);
 
   // ── Which slides this reader gets ──
   const slides: WrappedSlide[] = ["intro", "numbers"];
@@ -368,4 +377,24 @@ export async function getWrapped(userId: string, year = WRAPPED_YEAR): Promise<W
     moods,
     covers,
   };
+}
+
+/** Deterministic Fisher–Yates (mulberry32 seeded from a string hash). */
+function seededShuffle<T>(list: T[], seed: string): T[] {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
+  let a = h >>> 0;
+  const rand = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }

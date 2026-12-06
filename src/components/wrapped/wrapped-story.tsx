@@ -44,6 +44,7 @@ export function WrappedStory({ onClose }: { onClose: () => void }) {
   const dragStart = useRef<{ x: number; y: number } | null>(null);
   const [dragY, setDragY] = useState(0);
   const swiped = useRef(false);
+  const pressedAt = useRef(0);
 
   // Fetch every slide image up front so swiping never waits.
   useEffect(() => {
@@ -79,6 +80,13 @@ export function WrappedStory({ onClose }: { onClose: () => void }) {
     });
     startedAt.current = Date.now();
   }, [slides.length]);
+
+  // Holding pauses the clock; on release, resume where it stopped (not skip).
+  const pausedAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (paused) pausedAt.current = Date.now();
+    else if (pausedAt.current) { startedAt.current += Date.now() - pausedAt.current; pausedAt.current = null; }
+  }, [paused]);
 
   // Auto-advance (paused while a button flow runs or the reader holds).
   useEffect(() => {
@@ -216,7 +224,7 @@ export function WrappedStory({ onClose }: { onClose: () => void }) {
         <div
           className="relative min-h-0 flex-1 select-none"
           style={{ transform: `translateY(${dragY}px)`, opacity: 1 - Math.min(0.5, Math.abs(dragY) / 600), touchAction: "none" }}
-          onPointerDown={(e) => { setPaused(true); dragStart.current = { x: e.clientX, y: e.clientY }; swiped.current = false; }}
+          onPointerDown={(e) => { setPaused(true); pressedAt.current = Date.now(); dragStart.current = { x: e.clientX, y: e.clientY }; swiped.current = false; }}
           onPointerMove={(e) => {
             if (!dragStart.current) return;
             const dy = e.clientY - dragStart.current.y;
@@ -230,7 +238,12 @@ export function WrappedStory({ onClose }: { onClose: () => void }) {
             else setDragY(0);
           }}
           onPointerLeave={() => { setPaused(false); dragStart.current = null; setDragY(0); }}
-          onClickCapture={(e) => { if (swiped.current) { e.stopPropagation(); e.preventDefault(); swiped.current = false; } }}
+          onClickCapture={(e) => {
+            // A swipe, or a press-and-hold (pause, like Instagram), is not a tap:
+            // releasing after either must not skip to the next slide.
+            const held = Date.now() - pressedAt.current > 300;
+            if (swiped.current || held) { e.stopPropagation(); e.preventDefault(); swiped.current = false; }
+          }}
         >
           {current && blobs[current.key] ? (
             // eslint-disable-next-line @next/next/no-img-element
