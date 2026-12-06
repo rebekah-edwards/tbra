@@ -6,6 +6,7 @@ import type { ActivityItem } from "@/lib/queries/activity-feed";
 import { NoCover } from "@/components/no-cover";
 import { formatRating } from "@/lib/text-utils";
 import { parseDbDate } from "@/lib/date-utils";
+import { FeedReactions } from "./feed-reactions";
 
 // Two tiers (2026-11 redesign):
 //   • a written review is the content — a wide card with the quote
@@ -246,6 +247,9 @@ export function ReviewCard({ item, layout = "rail" }: { item: ActivityItem; layo
         <p className={`text-foreground/75 leading-relaxed ${layout === "rail" ? "text-xs line-clamp-3" : "text-[13px] line-clamp-5"}`}>
           &ldquo;{isSharedNote(item) ? item.notePreview : item.reviewPreview}&rdquo;
         </p>
+        <div className="mt-auto pt-1">
+          <FeedReactions targetKey={item.reactionKey} initialCounts={item.reactions} initialMine={item.myReaction} compact={layout === "rail"} />
+        </div>
       </div>
       <CardLink
         item={item}
@@ -370,6 +374,9 @@ function ActivityTile({ item }: { item: ActivityItem }) {
           <span className="ml-auto flex-shrink-0 pl-1 text-[10px] book-header-text-muted" suppressHydrationWarning>
             {shortAgo(item.timestamp)}
           </span>
+        </div>
+        <div className="mt-1.5">
+          <FeedReactions targetKey={item.reactionKey} initialCounts={item.reactions} initialMine={item.myReaction} compact />
         </div>
       </div>
       <CardLink item={item} label={`${name} ${spoken} ${item.book.title}`} />

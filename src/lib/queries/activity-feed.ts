@@ -3,6 +3,8 @@ import { sql } from "drizzle-orm";
 import { getFollowedUserIds } from "./follows";
 import { stripHtml, truncate } from "@/lib/text-utils";
 import { parseDbDate } from "@/lib/date-utils";
+import { feedItemKey, type FeedReactionCounts, type FeedReactionKey } from "@/lib/feed-reaction-types";
+import { getReactionSummaries } from "./feed-reactions";
 
 export interface ActivityItem {
   // Reading notes are private to their author and are NOT a feed item. A
@@ -31,6 +33,20 @@ export interface ActivityItem {
   // shared ("Visible to friends"). Null for every private entry.
   notePreview?: string | null;
   timestamp: string;
+  // Reactions (2026-12-05): the item's stable key, per-reaction counts, and
+  // the viewer's own reaction (null if none).
+  reactionKey: string;
+  reactions: FeedReactionCounts;
+  myReaction: FeedReactionKey | null;
+}
+
+/** Fill in reaction counts + the viewer's own reaction on a page of items. */
+async function withReactions(items: ActivityItem[], viewerId: string): Promise<ActivityItem[]> {
+  const summaries = await getReactionSummaries(items.map((i) => i.reactionKey), viewerId);
+  return items.map((i) => {
+    const s = summaries.get(i.reactionKey);
+    return s ? { ...i, reactions: s.counts, myReaction: s.mine } : i;
+  });
 }
 
 /** The home-page rail: the newest `limit` items. */
@@ -39,7 +55,7 @@ export async function getFollowedUsersActivity(
   limit = 20
 ): Promise<ActivityItem[]> {
   const { rows } = await loadActivityRows(userId, limit);
-  return rows.slice(0, limit).map(toActivityItem);
+  return withReactions(rows.slice(0, limit).map(toActivityItem), userId);
 }
 
 /** How far back each source is read for the full activity page. */
@@ -63,7 +79,7 @@ export async function getFollowedUsersActivityPage(
   const reliable = rows.filter((r) => sortTime(r.timestamp) >= horizon);
   const end = offset + limit;
   return {
-    items: reliable.slice(offset, end).map(toActivityItem),
+    items: await withReactions(reliable.slice(offset, end).map(toActivityItem), userId),
     nextOffset: end < reliable.length ? end : null,
   };
 }
@@ -248,6 +264,9 @@ function toActivityItem(r: RawActivityRow): ActivityItem {
       pageNumber: isProgress ? r.page_number ?? null : null,
       notePreview: isProgress && r.note_preview ? truncate(stripHtml(r.note_preview), 160) : null,
       timestamp: r.timestamp ?? "",
+      reactionKey: feedItemKey(isProgress ? "currently_reading" : r.type, r.user_id, r.book_id),
+      reactions: { heart: 0, shocked: 0, eyes: 0, clap: 0 },
+      myReaction: null,
     };
 }
 

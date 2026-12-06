@@ -664,6 +664,23 @@ export const readingNotes = sqliteTable("reading_notes", {
   index("reading_notes_user_book_idx").on(table.userId, table.bookId),
 ]);
 
+// ─── Home friend-feed reactions (2026-12-05) ───
+// One per reader per feed item. target_key = "<type>:<ownerId>:<bookId>"
+// (feed items have no row id of their own); target_user_id = the owner.
+
+export const feedReactions = sqliteTable("feed_reactions", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  userId: text("user_id").notNull().references(() => users.id),
+  targetKey: text("target_key").notNull(),
+  targetUserId: text("target_user_id").notNull().references(() => users.id),
+  reaction: text("reaction").notNull(),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+}, (table) => [
+  uniqueIndex("feed_reactions_user_target").on(table.userId, table.targetKey),
+  index("feed_reactions_target").on(table.targetKey),
+]);
+
 // ─── User reading preferences ───
 
 export const userReadingPreferences = sqliteTable("user_reading_preferences", {

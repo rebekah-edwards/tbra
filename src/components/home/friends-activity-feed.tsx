@@ -1,5 +1,6 @@
 "use client";
 
+import { FeedReactions } from "./feed-reactions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -44,6 +45,9 @@ function ActivityRow({ item }: { item: ActivityItem }) {
           <CaptionIcon glyph={glyph} className={tint} />
           <span suppressHydrationWarning>{shortAgo(item.timestamp)}</span>
         </p>
+        <div className="mt-1.5">
+          <FeedReactions targetKey={item.reactionKey} initialCounts={item.reactions} initialMine={item.myReaction} />
+        </div>
       </div>
       {item.book.coverImageUrl ? (
         <Image
