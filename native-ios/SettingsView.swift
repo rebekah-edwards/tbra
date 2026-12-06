@@ -19,6 +19,12 @@ struct NotifPrefs: Codable, Hashable {
     var emailNewFollower: Bool
     var emailNewCorrection: Bool
     var emailWeeklyDigest: Bool
+    // Push switches (2026-12-05). Optional so an older server's response
+    // still decodes; nil reads as on (the server default).
+    var pushStreak: Bool?
+    var pushFriendFinished: Bool?
+    var pushReactions: Bool?
+    var pushWrapped: Bool?
 }
 
 struct HiddenBookRow: Codable, Hashable, Identifiable {
@@ -904,7 +910,7 @@ struct SettingsView: View {
     private var notificationsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Notifications").font(Theme.heading(19, .bold)).foregroundStyle(Theme.foreground)
-            Text("Choose which emails you receive")
+            Text("Choose which emails and notifications you receive")
                 .font(Theme.body(13)).foregroundStyle(Theme.muted)
             notifToggle("New follower", subtitle: "Email when someone follows you",
                         isOn: Bindable(model).notifPrefs.emailNewFollower)
@@ -912,9 +918,28 @@ struct SettingsView: View {
                         isOn: Bindable(model).notifPrefs.emailNewCorrection)
             notifToggle("Weekly reading digest", subtitle: "A weekly summary of your reading activity",
                         isOn: Bindable(model).notifPrefs.emailWeeklyDigest)
+            Text("On your phone")
+                .font(Theme.body(13, .semibold)).foregroundStyle(Theme.muted)
+                .padding(.top, 6)
+            notifToggle("Streak reminders", subtitle: "In the evening, if you haven't logged today and your streak is on the line",
+                        isOn: pushBinding(\.pushStreak))
+            notifToggle("Friends finishing books", subtitle: "When someone you follow finishes a book",
+                        isOn: pushBinding(\.pushFriendFinished))
+            notifToggle("Reactions", subtitle: "When someone reacts to your activity",
+                        isOn: pushBinding(\.pushReactions))
+            notifToggle("Wrapped and announcements", subtitle: "When your year-end Wrapped is ready",
+                        isOn: pushBinding(\.pushWrapped))
         }
         .padding(16)
         .glassCard()
+    }
+
+    /// Optional push switch → plain Bool binding (nil = on).
+    private func pushBinding(_ key: WritableKeyPath<NotifPrefs, Bool?>) -> Binding<Bool> {
+        Binding(
+            get: { model.notifPrefs[keyPath: key] ?? true },
+            set: { model.notifPrefs[keyPath: key] = $0 }
+        )
     }
 
     private func notifToggle(_ label: String, subtitle: String, isOn: Binding<Bool>) -> some View {

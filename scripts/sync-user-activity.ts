@@ -272,6 +272,9 @@ const TABLES: TableSpec[] = [
   // server, but reactions/pushes are sent from production — so tokens must
   // reach live. Dead tokens are deleted on send; the baseline carries that.
   { name: 'push_devices',               pk: ['token'], hasUpdatedAt: true },
+  // Who has opened Wrapped (2026-12-05): the 12/7 reminder (sent from prod)
+  // must skip readers who already watched it in the Debug app.
+  { name: 'wrapped_views',              pk: ['user_id', 'year'], hasUpdatedAt: true },
   { name: 'user_owned_editions',        pk: ['user_id', 'edition_id'], hasUpdatedAt: false },
   { name: 'user_content_preferences',   pk: ['user_id', 'category_id'], hasUpdatedAt: true },  // updated_at added 2026-07-15
   { name: 'user_reading_preferences',   pk: ['user_id'], hasUpdatedAt: true },

@@ -254,7 +254,7 @@ struct HomeView: View {
                     // taps follow the fresh layout — that stale routing was
                     // the "glitchy reorder" all along. Rebuilding once when
                     // the deferred sections arrive re-syncs the touch layer.
-                    .id("home-\(homeModel.home?.readingNow.isEmpty != false)-\(homeModel.home == nil)-\(homeModel.discover == nil)-\(isWide)")
+                    .id("home-\(homeModel.home?.readingNow.isEmpty != false)-\(homeModel.home == nil)-\(homeModel.discover == nil)-\(isWide)-\(WrappedStatus.shared.available)")
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
@@ -307,6 +307,7 @@ struct HomeView: View {
                     HStack(alignment: .top, spacing: 24) {
                         VStack(alignment: .leading, spacing: 28) {
                             readingNowSection
+                            WrappedReplayCard()
                             pickSection
                         }
                         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -325,6 +326,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 28) {
                     starterSection
                     readingNowSection
+                    WrappedReplayCard()
                     motivationSection
                     upNextSection
                     pickSection

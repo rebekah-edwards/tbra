@@ -18,6 +18,14 @@ struct WrappedMeta: Decodable {
     let available: Bool
     let year: Int
     let slides: [WrappedSlideRef]?
+    let data: Summary?
+    /// Just what the Home card shows; the rest of `data` is ignored.
+    struct Summary: Decodable {
+        struct Numbers: Decodable { let books: Int }
+        struct ReaderType: Decodable { let title: String }
+        let numbers: Numbers?
+        let readerType: ReaderType?
+    }
 }
 
 @MainActor @Observable
@@ -30,11 +38,18 @@ final class WrappedModel {
     }
 
     func load() async {
+        if meta == nil { meta = WrappedStatus.shared.meta }
         if meta == nil { meta = await Self.fetchMeta() }
         guard let slides = meta?.slides else { return }
-        let keys = slides.map(\.key) + ["summary"]
+        // First slide first, so the story can start while the rest render.
+        let keys = slides.map(\.key)
+        if let first = keys.first, images[first] == nil,
+           let data = try? await APIClient.shared.rawGet("/api/share/wrapped", query: [URLQueryItem(name: "slide", value: first)]),
+           let image = UIImage(data: data) {
+            images[first] = image
+        }
         await withTaskGroup(of: (String, UIImage?).self) { group in
-            for key in keys {
+            for key in keys.dropFirst() + ["summary"] where images[key] == nil {
                 group.addTask {
                     let data = try? await APIClient.shared.rawGet("/api/share/wrapped", query: [URLQueryItem(name: "slide", value: key)])
                     return (key, data.flatMap { UIImage(data: $0) })
@@ -47,44 +62,240 @@ final class WrappedModel {
     }
 }
 
-/// Shows Wrapped once per year, automatically, when it's available.
+/// One shared answer to "is Wrapped available?" for Home, Stats and deep
+/// links (tbra://wrapped from the 12/7 push), fetched once per launch.
+@MainActor @Observable
+final class WrappedStatus {
+    static let shared = WrappedStatus()
+    private(set) var meta: WrappedMeta?
+    private(set) var checked = false
+    /// Set by tbra://wrapped; Home's WrappedAutoOpen presents the story.
+    var openRequested = false
+
+    var available: Bool { meta?.available == true }
+
+    func refresh() async {
+        if checked { return }
+        meta = await WrappedModel.fetchMeta()
+        checked = true
+    }
+
+    /// Tells the server this reader opened Wrapped (the 12/7 reminder skips them).
+    func markViewed() {
+        guard let year = meta?.year else { return }
+        Task {
+            struct Body: Encodable, Sendable { let year: Int }
+            struct OK: Decodable { let ok: Bool? }
+            let _: OK? = try? await APIClient.shared.request("/api/v1/wrapped/seen", method: "POST", json: Body(year: year))
+        }
+    }
+}
+
+/// On launch (after What's New): a small festive invite — View now or Later —
+/// instead of dropping the reader straight into the story. Later leaves the
+/// Home card to replay it. Also presents the story for tbra://wrapped.
 struct WrappedAutoOpen: ViewModifier {
+    @State private var invite = false
     @State private var show = false
+    @State private var startAfterInvite = false
+    private var status: WrappedStatus { .shared }
 
     func body(content: Content) -> some View {
         content
             .task {
                 guard PushManager.shared.gate == .unknown else { return }  // checked already this launch
-                // Wait for the launch "What's New" sheet to close first.
                 while !PushManager.shared.whatsNewDone {
                     try? await Task.sleep(for: .milliseconds(400))
                     if Task.isCancelled { return }
                 }
-                guard let meta = await WrappedModel.fetchMeta(), meta.available,
+                await status.refresh()
+                guard let meta = status.meta, meta.available,
                       !UserDefaults.standard.bool(forKey: "wrapped-\(meta.year)-seen") else {
                     PushManager.shared.gate = .open
                     return
                 }
                 UserDefaults.standard.set(true, forKey: "wrapped-\(meta.year)-seen")
-                PushManager.shared.gate = .held   // no permission prompt over Wrapped
-                show = true
+                PushManager.shared.gate = .held   // no permission prompt over the invite
+                invite = true
             }
-            .fullScreenCover(isPresented: $show, onDismiss: {
-                // Now the screen is free: ask for notifications if we held it.
-                PushManager.shared.gate = .open
-                Task { await PushManager.shared.requestAndRegister() }
-            }) { WrappedStoryView() }
+            .onChange(of: status.openRequested) { _, wants in
+                guard wants else { return }
+                status.openRequested = false
+                Task { await status.refresh(); if status.available { show = true } }
+            }
+            .sheet(isPresented: $invite, onDismiss: {
+                if startAfterInvite { startAfterInvite = false; show = true } else { releasePrompt() }
+            }) {
+                WrappedInviteSheet(meta: status.meta) { go in
+                    startAfterInvite = go
+                    invite = false
+                }
+                .presentationDetents([.height(430)])
+                .presentationBackground(Theme.bg)
+            }
+            .fullScreenCover(isPresented: $show, onDismiss: releasePrompt) { WrappedStoryView() }
+    }
+
+    private func releasePrompt() {
+        PushManager.shared.gate = .open
+        Task { await PushManager.shared.requestAndRegister() }
     }
 }
 
-/// "Your 2026 Wrapped" card for the Stats screen. Hidden when unavailable.
-struct WrappedEntryCard: View {
-    @State private var year: Int?
-    @State private var open = false
+/// The launch invite. Festive, on-brand, two choices.
+struct WrappedInviteSheet: View {
+    let meta: WrappedMeta?
+    let choose: (Bool) -> Void
 
     var body: some View {
-        Group {
-            if let year {
+        VStack(spacing: 18) {
+            ZStack {
+                WrappedConfetti().frame(height: 90)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(Color.black)
+                    .frame(width: 72, height: 72)
+                    .background(Theme.accent, in: Circle())
+                    .shadow(color: Theme.accent.opacity(0.5), radius: 18)
+            }
+            .padding(.top, 26)
+            VStack(spacing: 6) {
+                Text("Your \(String(meta?.year ?? 2026)) Wrapped is here")
+                    .font(Theme.heading(24, .bold))
+                    .foregroundStyle(Theme.foreground)
+                    .multilineTextAlignment(.center)
+                if let books = meta?.data?.numbers?.books {
+                    Text("\(books) books, one year. Ready to see it?")
+                        .font(Theme.body(15))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+            Button { choose(true) } label: {
+                Text("View my Wrapped")
+                    .font(Theme.body(16, .bold))
+                    .foregroundStyle(Color.black)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(Theme.accent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            Button { choose(false) } label: {
+                Text("Later. It'll be on Home.")
+                    .font(Theme.body(14, .semibold))
+                    .foregroundStyle(Theme.muted)
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 28)
+    }
+}
+
+/// A few brand-colored dots and sparks, scattered. Static on purpose: cheap,
+/// and festive without competing with the content.
+struct WrappedConfetti: View {
+    /// Thin cards: keep every bit on the top/bottom edge, clear of the text.
+    var edgesOnly = false
+    private static let edgeBits: [(x: CGFloat, y: CGFloat, size: CGFloat, color: Color, star: Bool)] = [
+        (0.16, 0.08, 5, Theme.neonBlue, false), (0.30, 0.94, 7, Theme.neonPurple, true),
+        (0.47, 0.06, 6, Theme.accent, true), (0.58, 0.95, 5, Theme.neonBlue, false),
+        (0.66, 0.07, 5, Theme.neonPurple, false), (0.40, 0.95, 4, Theme.accent, false),
+    ]
+    private static let bits: [(x: CGFloat, y: CGFloat, size: CGFloat, color: Color, star: Bool)] = [
+        (0.08, 0.30, 7, Theme.accent, false), (0.18, 0.75, 5, Theme.neonBlue, false),
+        (0.30, 0.15, 9, Theme.neonPurple, true), (0.42, 0.85, 6, Theme.accent, false),
+        (0.58, 0.20, 5, Theme.neonBlue, false), (0.70, 0.70, 8, Theme.neonPurple, true),
+        (0.82, 0.25, 6, Theme.accent, true), (0.93, 0.65, 5, Theme.neonBlue, false),
+    ]
+    var body: some View {
+        GeometryReader { g in
+            ForEach(Array((edgesOnly ? Self.edgeBits : Self.bits).enumerated()), id: \.offset) { _, b in
+                Group {
+                    if b.star {
+                        Image(systemName: "sparkle").font(.system(size: b.size * 1.6, weight: .bold))
+                    } else {
+                        Circle().frame(width: b.size, height: b.size)
+                    }
+                }
+                .foregroundStyle(b.color)
+                .position(x: g.size.width * b.x, y: g.size.height * b.y)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Thin festive card under Reading Now: replay Wrapped any time it's open.
+/// Always lays out a zero-height view when hidden — an empty Group never runs
+/// its .task, which is why the first Stats card never appeared.
+struct WrappedReplayCard: View {
+    @State private var open = false
+    private var status: WrappedStatus { .shared }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if status.available, let meta = status.meta {
+                Button { open = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Color.black)
+                            .frame(width: 36, height: 36)
+                            .background(Theme.accent, in: Circle())
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Your \(String(meta.year)) Wrapped")
+                                .font(Theme.heading(16, .bold))
+                                .foregroundStyle(Theme.foreground)
+                            if let d = meta.data, let books = d.numbers?.books {
+                                Text([("\(books) books"), d.readerType?.title].compactMap { $0 }.joined(separator: " · "))
+                                    .font(Theme.body(12))
+                                    .foregroundStyle(Theme.muted)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 6)
+                        Text("Replay")
+                            .font(Theme.body(13, .bold))
+                            .foregroundStyle(Color.black)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(Theme.accent, in: Capsule())
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background {
+                        ZStack {
+                            Theme.surface.opacity(0.85)
+                            LinearGradient(colors: [Theme.accent.opacity(0.16), Theme.neonBlue.opacity(0.10), Theme.neonPurple.opacity(0.18)],
+                                           startPoint: .leading, endPoint: .trailing)
+                            WrappedConfetti(edgesOnly: true).opacity(0.8)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18)
+                            .stroke(LinearGradient(colors: [Theme.accent, Theme.neonBlue, Theme.neonPurple],
+                                                   startPoint: .leading, endPoint: .trailing), lineWidth: 1.5)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 18))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Replay your \(String(meta.year)) Wrapped")
+                .fullScreenCover(isPresented: $open) { WrappedStoryView() }
+            } else {
+                Color.clear.frame(height: 0)
+            }
+        }
+        .task { await status.refresh() }
+    }
+}
+
+/// "Your 2026 Wrapped" card for the Stats screen. Same zero-height rule.
+struct WrappedEntryCard: View {
+    @State private var open = false
+    private var status: WrappedStatus { .shared }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if status.available, let year = status.meta?.year {
                 Button { open = true } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
@@ -106,11 +317,11 @@ struct WrappedEntryCard: View {
                 }
                 .buttonStyle(.plain)
                 .fullScreenCover(isPresented: $open) { WrappedStoryView() }
+            } else {
+                Color.clear.frame(height: 0)
             }
         }
-        .task {
-            if let meta = await WrappedModel.fetchMeta(), meta.available { year = meta.year }
-        }
+        .task { await status.refresh() }
     }
 }
 
@@ -122,6 +333,7 @@ struct WrappedStoryView: View {
     @State private var status: String?
     @State private var working = false
     @State private var videoURL: URL?
+    @State private var dragY: CGFloat = 0
 
     private static let slideSeconds = 6.0
     private let tick = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
@@ -160,7 +372,26 @@ struct WrappedStoryView: View {
                 }
             }
         }
-        .task { await model.load() }
+        .offset(y: dragY)
+        .opacity(1 - min(0.5, abs(dragY) / 600))
+        // Swipe up or down to dismiss, like Instagram stories.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onChanged { v in
+                    if abs(v.translation.height) > abs(v.translation.width) { dragY = v.translation.height }
+                }
+                .onEnded { v in
+                    if abs(v.translation.height) > 110 || abs(v.predictedEndTranslation.height) > 260 {
+                        dismiss()
+                    } else {
+                        withAnimation(.spring(duration: 0.25)) { dragY = 0 }
+                    }
+                }
+        )
+        .task {
+            WrappedStatus.shared.markViewed()
+            await model.load()
+        }
         .onReceive(tick) { _ in advanceClock() }
 
         .statusBarHidden()
@@ -251,7 +482,7 @@ struct WrappedStoryView: View {
     // MARK: - Clock
 
     private func advanceClock() {
-        guard !working, currentImage != nil, !slides.isEmpty else { return }
+        guard !working, dragY == 0, currentImage != nil, !slides.isEmpty else { return }
         progress += 0.05 / Self.slideSeconds
         if progress >= 1 {
             if index < slides.count - 1 { go(1) } else { progress = 1 }

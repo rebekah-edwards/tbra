@@ -320,6 +320,7 @@ struct AppShell: View {
                         presentedBookSlug = slug
                     }
                 case "stats":  chrome.tab = .stats
+                case "wrapped": chrome.tab = .home; WrappedStatus.shared.openRequested = true
                 case "goal":   chrome.tab = .home; chrome.pendingOpenGoalEditor = true
                 default:       chrome.tab = .home
                 }
