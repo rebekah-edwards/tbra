@@ -39,6 +39,9 @@ if xcrun devicectl list devices 2>/dev/null | grep "$DEVICE_UDID" | grep -q "una
 fi
 
 echo "── Building for device…"
+# The ASC API key lets automatic signing regenerate the provisioning profile
+# when a capability changes (Push Notifications, 2026-12-05). Without it the
+# build fails with "No Accounts" — no Apple ID is signed into Xcode here.
 # PIPESTATUS, not the grep's status: a failed build still leaves the PREVIOUS
 # .app on disk, so the old "does the directory exist" check happily installed
 # a stale binary and printed "✓ Installed" (bit us 2026-08-13 on the widget
@@ -48,6 +51,9 @@ xcodebuild -project Tbra.xcodeproj -scheme Tbra \
   -destination "id=$DEVICE_UDID" \
   -derivedDataPath DerivedData \
   -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+  -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_38YZTL6X8H.p8" \
+  -authenticationKeyID 38YZTL6X8H \
+  -authenticationKeyIssuerID 2c70c044-4df1-4b89-a56a-9a948b1a653b \
   build 2>&1 | grep -E "error:|BUILD"
 BUILD_STATUS=${PIPESTATUS[0]}
 set -e

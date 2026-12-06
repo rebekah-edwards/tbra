@@ -268,6 +268,10 @@ const TABLES: TableSpec[] = [
   // Home friend-feed reactions (2026-12-05). One per user per item; removing
   // one is a hard delete, carried across by the deletion baseline above.
   { name: 'feed_reactions',             pk: ['id'], hasUpdatedAt: true, naturalKey: ['user_id', 'target_key'] },
+  // APNs device tokens (2026-12-05): her Debug app registers on the local
+  // server, but reactions/pushes are sent from production — so tokens must
+  // reach live. Dead tokens are deleted on send; the baseline carries that.
+  { name: 'push_devices',               pk: ['token'], hasUpdatedAt: true },
   { name: 'user_owned_editions',        pk: ['user_id', 'edition_id'], hasUpdatedAt: false },
   { name: 'user_content_preferences',   pk: ['user_id', 'category_id'], hasUpdatedAt: true },  // updated_at added 2026-07-15
   { name: 'user_reading_preferences',   pk: ['user_id'], hasUpdatedAt: true },

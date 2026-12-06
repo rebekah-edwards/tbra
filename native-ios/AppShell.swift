@@ -186,7 +186,12 @@ struct AppShell: View {
         .onGeometryChange(for: Bool.self) { $0.size.width >= 800 } action: { wideWindow = $0 }
         .environment(chrome)
         .environment(\.openSearch, { searchOpen = true })
-        .task { await notifications.load() }
+        .task {
+            await notifications.load()
+            // Push permission + APNs registration (once per launch; the
+            // system prompt itself only ever appears once).
+            await PushManager.shared.requestAndRegister()
+        }
         .onAppear {
             // Wire the chrome actions the per-screen hit layers call.
             chrome.goHome = { chrome.tab = .home; homePath = NavigationPath() }

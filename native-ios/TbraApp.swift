@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct TbraApp: App {
+    /// APNs registration + push taps (see PushManager in AuthStore.swift).
+    @UIApplicationDelegateAdaptor(TbraAppDelegate.self) private var appDelegate
     /// "dark" (web default) · "light" · "system" — set from the hamburger
     /// menu's Theme row, mirroring the web ThemeToggle.
     @AppStorage("themeOverride") private var themeOverride = "dark"

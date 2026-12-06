@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import Observation
 import AuthenticationServices
 
@@ -103,6 +104,9 @@ final class AuthStore {
     }
 
     func logout() async {
+        // Forget this device first, while the session can still authorize it,
+        // so the next reader on this phone doesn't get the last one's pushes.
+        await PushManager.shared.unregister()
         await APIClient.shared.logout()
         // The home-screen widget outlives the session — clear its snapshot so
         // the previous reader's shelf doesn't stay on the lock screen.
@@ -929,5 +933,98 @@ private struct OnboardCardStyle: ViewModifier {
                 .clipShape(RoundedRectangle(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.border, lineWidth: 1))
         }
+    }
+}
+
+
+// ── Push notifications (2026-12-05) ──
+// Reactions on your feed items arrive as pushes. The app asks permission once
+// (first time the signed-in shell appears), registers with APNs, and hands the
+// device token to POST /api/v1/push/register with the APNs environment:
+// Debug builds use the sandbox host, TestFlight/App Store use production.
+// Tapping a push opens its `link` (a tbra:// route AppShell already handles).
+
+final class TbraAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication,
+                     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        Task { @MainActor in PushManager.shared.didReceive(token: hex) }
+    }
+
+    func application(_ application: UIApplication,
+                     didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+
+    /// Show pushes as banners even while the app is open.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse) async {
+        let link = response.notification.request.content.userInfo["link"] as? String
+        await MainActor.run {
+            if let link, let url = URL(string: link) { UIApplication.shared.open(url) }
+        }
+    }
+}
+
+@MainActor
+final class PushManager {
+    static let shared = PushManager()
+    private var token: String?
+    private var uploadedToken: String?
+
+    private struct RegisterBody: Encodable, Sendable { let token: String; let environment: String }
+    private struct TokenBody: Encodable, Sendable { let token: String }
+    private struct OK: Decodable { let ok: Bool? }
+
+    /// Ask once (iOS shows the prompt only while undetermined), then register.
+    func requestAndRegister() async {
+        let center = UNUserNotificationCenter.current()
+        if await center.notificationSettings().authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+        }
+        switch await center.notificationSettings().authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            UIApplication.shared.registerForRemoteNotifications()
+        default:
+            break
+        }
+    }
+
+    func didReceive(token: String) {
+        self.token = token
+        Task { await upload() }
+    }
+
+    private func upload() async {
+        guard let token, token != uploadedToken else { return }
+        #if DEBUG
+        let environment = "sandbox"
+        #else
+        let environment = "production"
+        #endif
+        do {
+            let _: OK = try await APIClient.shared.request(
+                "/api/v1/push/register", method: "POST",
+                json: RegisterBody(token: token, environment: environment))
+            uploadedToken = token
+        } catch {
+            // Retried on the next launch / token callback.
+        }
+    }
+
+    func unregister() async {
+        guard let token else { return }
+        let _: OK? = try? await APIClient.shared.request(
+            "/api/v1/push/register", method: "DELETE", json: TokenBody(token: token))
+        uploadedToken = nil
     }
 }
