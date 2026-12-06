@@ -220,7 +220,9 @@ function BackdropCard(d: CardData) {
         <img src={d.cover} alt="" width={W} height={H} style={{ position: "absolute", top: 0, left: 0, width: W, height: H, objectFit: "cover" }} />
       )}
       <div style={{ position: "absolute", top: 0, left: 0, width: W, height: H, display: "flex", backgroundImage: `linear-gradient(180deg, rgba(11,11,18,0.05) 0%, rgba(11,11,18,0.35) 40%, rgba(11,11,18,0.94) 72%, ${BG} 100%)` }} />
-      <div style={{ display: "flex", position: "absolute", top: 70, left: 84 }}><Wordmark size={56} /></div>
+      {/* Scrim so the wordmark reads over busy cover art. */}
+      <div style={{ position: "absolute", top: 0, left: 0, width: W, height: 300, display: "flex", backgroundImage: "linear-gradient(180deg, rgba(11,11,18,0.9), rgba(11,11,18,0))" }} />
+      <div style={{ display: "flex", position: "absolute", top: 60, left: 72, padding: "8px 24px 14px", borderRadius: 999, backgroundColor: "rgba(11,11,18,0.72)" }}><Wordmark size={52} /></div>
       <div style={{ display: "flex", fontSize: 26, fontWeight: 700, letterSpacing: 4, color: LIME }}>{d.dnf ? "DID NOT FINISH" : "JUST READ"}</div>
       <div style={{ display: "flex", marginTop: 18, fontFamily: "Outfit", fontSize: 72, fontWeight: 700, color: "white", lineHeight: 1.05 }}>{d.title}</div>
       {d.by && <div style={{ display: "flex", marginTop: 14, fontSize: 34, color: "rgba(255,255,255,0.78)" }}>{d.by}</div>}
@@ -291,7 +293,7 @@ function ReviewCard(d: CardData) {
 function StoryCard(d: CardData) {
   const W = 1080, H = 1920;
   const total = d.paras.join(" ").length;
-  const [size, budget] = total <= 250 ? [38, 250] : total <= 420 ? [33, 420] : [30, 520];
+  const [size, budget] = total <= 280 ? [38, 280] : total <= 470 ? [33, 470] : [30, 620];
   const paras = fitParagraphs(d.paras, budget);
   return (
     <div style={{ width: W, height: H, display: "flex", flexDirection: "column", alignItems: "center", backgroundColor: BG, position: "relative", fontFamily: "Jakarta" }}>
