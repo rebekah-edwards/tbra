@@ -8,7 +8,13 @@ export interface ReadingStreak {
   currentStreak: number;
   longestStreak: number;
   unit: "days";
+  /** True once the reader has any streak-counting activity TODAY (their
+   *  timezone). A live streak with this false is "safe until midnight, not
+   *  yet extended" — the UI says so. Never cached; see getReadingStreak. */
+  activeToday: boolean;
 }
+
+type CachedStreak = Omit<ReadingStreak, "activeToday">;
 
 /**
  * Calculate daily reading streaks.
@@ -69,9 +75,61 @@ function toStreakDay(raw: string, fmt: Intl.DateTimeFormat): string | null {
 }
 
 export async function getReadingStreak(userId: string, year?: number): Promise<ReadingStreak> {
+  // activeToday is read live, outside the cache: its whole job is to flip the
+  // moment a reader logs something, and a 60s-stale "not yet today" right
+  // after they logged would be exactly the wrong answer.
+  // The live read also yields a stamp — today's date plus the newest activity
+  // timestamp — that goes into the cache key. Without it the cached count was
+  // served stale-while-revalidate: the first load after ANY quiet period showed
+  // the old streak (Rebekah, 2026-11-16: 2 days in the app, 1 on desktop after
+  // her activity had already synced). Now new activity or a new day is a new
+  // key, so the count is recomputed exactly when it can have changed.
+  const { activeToday, stamp } = await getActiveToday(userId);
+  const streak = await getCachedReadingStreak(userId, year, stamp);
+  // The cached count can lag today's first activity by up to a minute. If
+  // today is logged, the streak is at least 1 — never show "0 days, done".
+  return {
+    ...streak,
+    currentStreak: activeToday ? Math.max(streak.currentStreak, 1) : streak.currentStreak,
+    activeToday,
+  };
+}
+
+/** Has this reader done anything streak-counting today, in their timezone? */
+async function getActiveToday(userId: string): Promise<{ activeToday: boolean; stamp: string }> {
+  const rows = (await db.all(sql`
+    SELECT timezone,
+      (SELECT MAX(replace(created_at, ' ', 'T')) FROM reading_notes WHERE user_id = ${userId}) AS a,
+      (SELECT MAX(replace(updated_at, ' ', 'T')) FROM user_book_state WHERE user_id = ${userId}) AS b,
+      (SELECT MAX(replace(updated_at, ' ', 'T')) FROM reading_sessions WHERE user_id = ${userId}) AS c,
+      (SELECT MAX(replace(created_at, ' ', 'T')) FROM reading_sessions WHERE user_id = ${userId}) AS d,
+      (SELECT MAX(replace(created_at, ' ', 'T')) FROM user_book_reviews WHERE user_id = ${userId}) AS e,
+      (SELECT MAX(replace(updated_at, ' ', 'T')) FROM user_book_reviews WHERE user_id = ${userId}) AS f,
+      (SELECT MAX(replace(updated_at, ' ', 'T')) FROM user_book_ratings WHERE user_id = ${userId}) AS g
+    FROM users WHERE id = ${userId}
+  `)) as { timezone: string | null; [k: string]: string | null }[];
+  const row = rows[0];
+  if (!row) return { activeToday: false, stamp: "none" };
+  const fmt = dayFormatterFor(row.timezone || FALLBACK_TIMEZONE);
+  const today = fmt.format(new Date());
+  const keys = ["a", "b", "c", "d", "e", "f", "g"] as const;
+  const latest = keys.map((k) => row[k] ?? "").sort().pop() ?? "";
+  const stamp = `${today}|${latest}`;
+  // replace(' ', 'T') inside MAX: the columns hold both ISO ("…T…") and naive
+  // ("… …") timestamps, and "T" sorts above " ", so a raw MAX could pick an
+  // earlier ISO value over a later naive one on the same UTC date. Each
+  // source's latest is then bucketed to a local day and compared to today.
+  const activeToday = keys.some((k) => {
+    const raw = row[k];
+    return raw ? toStreakDay(raw, fmt) === today : false;
+  });
+  return { activeToday, stamp };
+}
+
+async function getCachedReadingStreak(userId: string, year: number | undefined, stamp: string): Promise<CachedStreak> {
   return unstable_cache(
     () => getReadingStreakInner(userId, year),
-    [`reading-streak-${userId}-${year ?? "all"}`],
+    [`reading-streak-${userId}-${year ?? "all"}-${stamp}`],
     // Was 3600. An hour-long cache meant today's activity took up to an hour
     // to show, and Home and Stats — separate cache entries — could hold
     // different values at the same moment, which is how the same account read
@@ -80,7 +138,12 @@ export async function getReadingStreak(userId: string, year?: number): Promise<R
   )();
 }
 
-async function getReadingStreakInner(userId: string, year?: number): Promise<ReadingStreak> {
+/**
+ * Every local calendar day (YYYY-MM-DD, in the reader's timezone) with
+ * streak-counting activity, sorted. Shared by the streak and the premium
+ * "Days read" goal so the two can never disagree.
+ */
+export async function getActivityDays(userId: string): Promise<string[]> {
   const tzRow = (await db.all(sql`
     SELECT timezone FROM users WHERE id = ${userId}
   `)) as { timezone: string | null }[];
@@ -114,6 +177,16 @@ async function getReadingStreakInner(userId: string, year?: number): Promise<Rea
         .filter((d): d is string => Boolean(d))
     ),
   ].sort();
+
+  return allDays;
+}
+
+async function getReadingStreakInner(userId: string, year?: number): Promise<CachedStreak> {
+  const tzRow = (await db.all(sql`
+    SELECT timezone FROM users WHERE id = ${userId}
+  `)) as { timezone: string | null }[];
+  const fmt = dayFormatterFor(tzRow[0]?.timezone || FALLBACK_TIMEZONE);
+  const allDays = await getActivityDays(userId);
 
   if (allDays.length === 0) {
     return { currentStreak: 0, longestStreak: 0, unit: "days" };
