@@ -110,6 +110,7 @@ async function notifyReactionOwner(reactorId: string, ownerId: string, targetKey
       message: `${who} reacted ${glyph} to ${ITEM_PHRASE[type] ?? "your post about"} ${book.title}${tail}.`,
       linkUrl: `/book/${book.slug ?? bookId}`,
       collapseId: `reaction:${targetKey}`,
+      pref: "pushReactions",
     });
   } catch (err) {
     console.error("[feed-reactions] notify failed", err);

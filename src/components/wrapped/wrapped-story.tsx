@@ -12,7 +12,13 @@ import { createPortal } from "react-dom";
  * clip in the browser (MP4 where the browser can, WebM otherwise).
  */
 type Slide = { key: string; label: string };
-type WrappedResponse = { ok: boolean; available: boolean; year: number; slides?: Slide[] };
+type WrappedResponse = {
+  ok: boolean;
+  available: boolean;
+  year: number;
+  slides?: Slide[];
+  data?: { numbers?: { books?: number }; readerType?: { title?: string } };
+};
 
 const SLIDE_MS = 6000;
 const SEEN_KEY = (year: number) => `tbra-wrapped-${year}-seen`;
@@ -27,8 +33,17 @@ export function WrappedStory({ onClose }: { onClose: () => void }) {
   const [, force] = useState(0);
 
   useEffect(() => {
-    fetch("/api/v1/wrapped").then((r) => r.json()).then((d: WrappedResponse) => setMeta(d)).catch(() => setMeta({ ok: false, available: false, year: 0 }));
+    fetch("/api/v1/wrapped").then((r) => r.json()).then((d: WrappedResponse) => {
+      setMeta(d);
+      // Tell the server it was opened (the Dec 7 reminder skips viewers).
+      if (d.available) fetch("/api/v1/wrapped/seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ year: d.year }) }).catch(() => {});
+    }).catch(() => setMeta({ ok: false, available: false, year: 0 }));
   }, []);
+
+  // Swipe up or down to dismiss, like Instagram stories.
+  const dragStart = useRef<{ x: number; y: number } | null>(null);
+  const [dragY, setDragY] = useState(0);
+  const swiped = useRef(false);
 
   // Fetch every slide image up front so swiping never waits.
   useEffect(() => {
@@ -200,9 +215,22 @@ export function WrappedStory({ onClose }: { onClose: () => void }) {
         {/* Slide + tap zones */}
         <div
           className="relative min-h-0 flex-1 select-none"
-          onPointerDown={() => setPaused(true)}
-          onPointerUp={() => setPaused(false)}
-          onPointerLeave={() => setPaused(false)}
+          style={{ transform: `translateY(${dragY}px)`, opacity: 1 - Math.min(0.5, Math.abs(dragY) / 600), touchAction: "none" }}
+          onPointerDown={(e) => { setPaused(true); dragStart.current = { x: e.clientX, y: e.clientY }; swiped.current = false; }}
+          onPointerMove={(e) => {
+            if (!dragStart.current) return;
+            const dy = e.clientY - dragStart.current.y;
+            const dx = e.clientX - dragStart.current.x;
+            if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { swiped.current = true; setDragY(dy); }
+          }}
+          onPointerUp={() => {
+            setPaused(false);
+            dragStart.current = null;
+            if (Math.abs(dragY) > 110) onClose();
+            else setDragY(0);
+          }}
+          onPointerLeave={() => { setPaused(false); dragStart.current = null; setDragY(0); }}
+          onClickCapture={(e) => { if (swiped.current) { e.stopPropagation(); e.preventDefault(); swiped.current = false; } }}
         >
           {current && blobs[current.key] ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -240,6 +268,7 @@ export function WrappedStory({ onClose }: { onClose: () => void }) {
  * on Home while it's available. Remembered per browser.
  */
 export function WrappedAutoOpen() {
+  const [invite, setInvite] = useState<WrappedResponse | null>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -249,12 +278,86 @@ export function WrappedAutoOpen() {
         if (cancelled || !d.available) return;
         if (localStorage.getItem(SEEN_KEY(d.year))) return;
         localStorage.setItem(SEEN_KEY(d.year), "1");
-        setOpen(true);
+        setInvite(d);
       })
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
-  return open ? <WrappedStory onClose={() => setOpen(false)} /> : null;
+  if (open) return <WrappedStory onClose={() => setOpen(false)} />;
+  if (!invite) return null;
+  // Ask first — a reader may not have a minute right now. Later leaves the
+  // Home card to replay it.
+  return createPortal(
+    <div className="fixed inset-0 z-[1000] flex items-end justify-center bg-black/70 p-4 sm:items-center" onClick={() => setInvite(null)}>
+      <div className="card-hairline relative w-full max-w-sm overflow-hidden p-6 text-center" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Your Wrapped is here">
+        <WrappedConfetti />
+        <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-accent text-3xl text-black shadow-[0_0_30px_rgba(163,230,53,0.45)]">✦</div>
+        <h2 className="relative mt-4 font-heading text-2xl font-bold text-foreground">Your {invite.year} Wrapped is here</h2>
+        <p className="relative mt-1 text-sm text-muted">{invite.data?.numbers?.books ? `${invite.data.numbers.books} books, one year. Ready to see it?` : "Your year in books. Ready to see it?"}</p>
+        <button type="button" onClick={() => { setInvite(null); setOpen(true); }} className="btn-lime relative mt-5 w-full py-3 text-base font-bold">View my Wrapped</button>
+        <button type="button" onClick={() => setInvite(null)} className="relative mt-3 text-sm font-semibold text-muted hover:text-foreground">Later. It&apos;ll be on Home.</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** A few brand-colored dots and sparks, scattered — festive, not busy. */
+function WrappedConfetti({ edgesOnly = false }: { edgesOnly?: boolean }) {
+  // Thin cards keep every bit on the top/bottom edge, clear of the text.
+  const edgeBits = [
+    { x: 16, y: 4, c: "#38bdf8", s: 5 }, { x: 30, y: 88, c: "#c084fc", s: 7, star: true },
+    { x: 47, y: 2, c: "#a3e635", s: 6, star: true }, { x: 58, y: 90, c: "#38bdf8", s: 5 },
+    { x: 66, y: 4, c: "#c084fc", s: 5 },
+  ];
+  const all = [
+    { x: 8, y: 20, c: "#a3e635", s: 7 }, { x: 18, y: 70, c: "#38bdf8", s: 5 }, { x: 30, y: 12, c: "#c084fc", s: 9, star: true },
+    { x: 44, y: 82, c: "#a3e635", s: 6 }, { x: 60, y: 16, c: "#38bdf8", s: 5 }, { x: 72, y: 72, c: "#c084fc", s: 8, star: true },
+    { x: 84, y: 24, c: "#a3e635", s: 6, star: true }, { x: 94, y: 62, c: "#38bdf8", s: 5 },
+  ];
+  const bits: { x: number; y: number; c: string; s: number; star?: boolean }[] = edgesOnly ? edgeBits : all;
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0">
+      {bits.map((b, i) => (
+        <span key={i} className="absolute" style={{ left: `${b.x}%`, top: `${b.y}%`, color: b.c, fontSize: b.s * 1.8, lineHeight: 1 }}>
+          {b.star ? "✦" : <span className="block rounded-full" style={{ width: b.s, height: b.s, background: b.c }} />}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Thin festive card under Reading Now: replay Wrapped while it's open. */
+export function WrappedReplayCard() {
+  const [meta, setMeta] = useState<WrappedResponse | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    fetch("/api/v1/wrapped").then((r) => r.json()).then((d: WrappedResponse) => d.available && setMeta(d)).catch(() => {});
+  }, []);
+  if (!meta) return null;
+  const sub = [meta.data?.numbers?.books ? `${meta.data.numbers.books} books` : null, meta.data?.readerType?.title].filter(Boolean).join(" · ");
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="relative flex w-full items-center gap-3 overflow-hidden rounded-2xl p-[1.5px] text-left"
+        style={{ backgroundImage: "linear-gradient(90deg, #a3e635, #38bdf8, #c084fc)" }}
+        aria-label={`Replay your ${meta.year} Wrapped`}
+      >
+        <span className="relative flex w-full items-center gap-3 rounded-[15px] bg-surface px-3 py-2.5" style={{ backgroundImage: "linear-gradient(90deg, rgba(163,230,53,0.14), rgba(56,189,248,0.08), rgba(192,132,252,0.16))" }}>
+          <WrappedConfetti edgesOnly />
+          <span className="relative flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-accent text-lg text-black">✦</span>
+          <span className="relative min-w-0 flex-1">
+            <span className="block font-heading text-base font-bold text-foreground">Your {meta.year} Wrapped</span>
+            {sub && <span className="block truncate text-xs text-muted">{sub}</span>}
+          </span>
+          <span className="relative rounded-full bg-accent px-3.5 py-1.5 text-[13px] font-bold text-black">Replay</span>
+        </span>
+      </button>
+      {open && <WrappedStory onClose={() => setOpen(false)} />}
+    </>
+  );
 }
 
 /** A button that opens Wrapped (Stats page). Renders nothing when unavailable. */

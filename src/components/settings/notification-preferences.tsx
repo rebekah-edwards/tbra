@@ -26,6 +26,26 @@ const TOGGLES: { key: keyof NotificationPrefs; label: string; description: strin
     label: "Weekly reading digest",
     description: "A weekly summary of your reading activity",
   },
+  {
+    key: "pushStreak",
+    label: "Streak reminders",
+    description: "App notification in the evening if you haven't logged today and your streak is on the line",
+  },
+  {
+    key: "pushFriendFinished",
+    label: "Friends finishing books",
+    description: "App notification when someone you follow finishes a book",
+  },
+  {
+    key: "pushReactions",
+    label: "Reactions",
+    description: "App notification when someone reacts to your activity",
+  },
+  {
+    key: "pushWrapped",
+    label: "Wrapped and announcements",
+    description: "App notification when your year-end Wrapped is ready",
+  },
 ];
 
 export function NotificationPreferences({ initialPrefs }: Props) {

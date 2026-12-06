@@ -18,10 +18,10 @@ import { getReadingStreak } from "./reading-streak";
 import { getReadingGoal } from "./reading-goals";
 import { parseFormats } from "@/lib/reading-formats";
 
-/** Wrapped opens for everyone from this date through WRAPPED_END (ET-ish: UTC dates). */
+/** Wrapped opens for everyone Dec 7 through Dec 31 (UTC dates). */
 export const WRAPPED_YEAR = 2026;
 export const WRAPPED_START = "2026-12-07";
-export const WRAPPED_END = "2027-01-31";
+export const WRAPPED_END = "2026-12-31";
 
 export function wrappedOpen(now = new Date()): boolean {
   const d = now.toISOString().slice(0, 10);

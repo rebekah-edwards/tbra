@@ -108,7 +108,8 @@ export async function GET(req: Request) {
  * PATCH /api/v1/settings — one of:
  *  { categoryId, maxTolerance }             (content comfort zone)
  *  { customWarnings: string[] }             (topics to avoid, canonicalized)
- *  { notifications: { emailNewFollower?, emailNewCorrection?, emailWeeklyDigest? } }
+ *  { notifications: { emailNewFollower?, emailNewCorrection?, emailWeeklyDigest?,
+ *                     pushStreak?, pushFriendFinished?, pushReactions?, pushWrapped? } }
  *  { display: { hideGoal?: boolean, hideStreak?: boolean } }   (hide goal / streak)
  * Same writes as the web actions.
  */
@@ -156,7 +157,10 @@ export async function PATCH(req: Request) {
   }
 
   if (body.notifications && typeof body.notifications === "object") {
-    const allowed = ["emailNewFollower", "emailNewCorrection", "emailWeeklyDigest"] as const;
+    const allowed = [
+      "emailNewFollower", "emailNewCorrection", "emailWeeklyDigest",
+      "pushStreak", "pushFriendFinished", "pushReactions", "pushWrapped",
+    ] as const;
     const prefs: Record<string, boolean> = {};
     for (const key of allowed) {
       if (typeof body.notifications[key] === "boolean") prefs[key] = body.notifications[key];
@@ -176,6 +180,10 @@ export async function PATCH(req: Request) {
         emailNewFollower: prefs.emailNewFollower ?? true,
         emailNewCorrection: prefs.emailNewCorrection ?? true,
         emailWeeklyDigest: prefs.emailWeeklyDigest ?? false,
+        pushStreak: prefs.pushStreak ?? true,
+        pushFriendFinished: prefs.pushFriendFinished ?? true,
+        pushReactions: prefs.pushReactions ?? true,
+        pushWrapped: prefs.pushWrapped ?? true,
         updatedAt: now,
       });
     }

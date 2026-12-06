@@ -49,7 +49,7 @@ import { ReadingGoalCard } from "@/components/home/reading-goal-card";
 import { ReadingStreakCard } from "@/components/home/reading-streak-card";
 import { HomeStarterCard } from "@/components/home/home-starter-card";
 import { TbrSuggestionCard } from "@/components/home/tbr-suggestion-card";
-import { WrappedAutoOpen } from "@/components/wrapped/wrapped-story";
+import { WrappedAutoOpen, WrappedReplayCard } from "@/components/wrapped/wrapped-story";
 import { UpNextShelf } from "@/components/home/up-next-shelf";
 import { CurrentlyReadingSection } from "@/components/home/currently-reading-section";
 import { BecauseYouLiked } from "@/components/home/because-you-liked";
@@ -277,6 +277,8 @@ export default async function Home() {
       <section>
         <SectionHeading>Reading Now</SectionHeading>
         <CurrentlyReadingSection books={currentlyReadingWithProgress} />
+        {/* Replay tbr*a Wrapped while it's open (Dec 7–31). */}
+        <div className="mt-4"><WrappedReplayCard /></div>
       </section>
 
       {/* Mobile only: goal/streak between Reading Now and Up Next. Either

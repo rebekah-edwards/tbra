@@ -816,7 +816,28 @@ export const userNotificationPreferences = sqliteTable("user_notification_prefer
   emailNewCorrection: integer("email_new_correction", { mode: "boolean" }).notNull().default(true),
   emailWeeklyDigest: integer("email_weekly_digest", { mode: "boolean" }).notNull().default(false),
   updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+  // Push switches (2026-12-05), all on by default.
+  pushStreak: integer("push_streak", { mode: "boolean" }).notNull().default(true),
+  pushFriendFinished: integer("push_friend_finished", { mode: "boolean" }).notNull().default(true),
+  pushReactions: integer("push_reactions", { mode: "boolean" }).notNull().default(true),
+  pushWrapped: integer("push_wrapped", { mode: "boolean" }).notNull().default(true),
 });
+
+// Who has opened Wrapped, per year — the 12/7 reminder skips them.
+export const wrappedViews = sqliteTable("wrapped_views", {
+  userId: text("user_id").notNull().references(() => users.id),
+  year: integer("year").notNull(),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+}, (table) => [primaryKey({ columns: [table.userId, table.year] })]);
+
+// Send log for scheduled notifications: (user, kind, key) is sent at most once.
+export const notificationSends = sqliteTable("notification_sends", {
+  userId: text("user_id").notNull(),
+  kind: text("kind").notNull(),
+  key: text("key").notNull(),
+  sentAt: text("sent_at").notNull().default(sql`(datetime('now'))`),
+}, (table) => [primaryKey({ columns: [table.userId, table.kind, table.key] })]);
 
 // ─── Blocked OpenLibrary keys (prevent re-import of deleted junk) ───
 
