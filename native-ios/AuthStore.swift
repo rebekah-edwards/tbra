@@ -985,8 +985,28 @@ final class PushManager {
     private struct TokenBody: Encodable, Sendable { let token: String }
     private struct OK: Decodable { let ok: Bool? }
 
+    /// Whether the system permission prompt may show yet. Wrapped can open
+    /// itself on launch, and the prompt must not land on top of it:
+    /// .unknown until Home has checked, .held while Wrapped is up, .open after.
+    enum PromptGate { case unknown, held, open }
+    var gate: PromptGate = .unknown
+    /// Set once the launch "What's New" sheet is closed (or there was none).
+    var whatsNewDone = false
+
+    /// Called from the shell on launch. Waits for the launch sequence
+    /// (What's New, then Home's Wrapped check) so the system prompt never
+    /// covers either; cancelled with the view if the reader signs out.
+    func registerWhenReady() async {
+        while gate == .unknown {
+            try? await Task.sleep(for: .milliseconds(500))
+            if Task.isCancelled { return }
+        }
+        await requestAndRegister()
+    }
+
     /// Ask once (iOS shows the prompt only while undetermined), then register.
     func requestAndRegister() async {
+        if gate == .held { return }
         let center = UNUserNotificationCenter.current()
         if await center.notificationSettings().authorizationStatus == .notDetermined {
             _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])

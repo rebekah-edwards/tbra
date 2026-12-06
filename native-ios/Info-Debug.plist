@@ -39,7 +39,7 @@
 		<true/>
 	</dict>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>tbr*a saves the review images you download to your photo library.</string>
+	<string>tbr*a saves the images and videos you download, like review cards and your Wrapped, to your photo library.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>PlusJakartaSans.ttf</string>

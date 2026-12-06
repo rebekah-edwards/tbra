@@ -189,8 +189,9 @@ struct AppShell: View {
         .task {
             await notifications.load()
             // Push permission + APNs registration (once per launch; the
-            // system prompt itself only ever appears once).
-            await PushManager.shared.requestAndRegister()
+            // system prompt itself only ever appears once). Waits for Home's
+            // Wrapped check so the prompt never covers Wrapped.
+            await PushManager.shared.registerWhenReady()
         }
         .onAppear {
             // Wire the chrome actions the per-screen hit layers call.
@@ -344,9 +345,14 @@ struct AppShell: View {
         // is already up — it will be offered again on the next launch.
         .task {
             try? await Task.sleep(for: .seconds(1.2))
-            guard let note = await WhatsNew.pending() else { return }
+            // Launch order: What's New → Wrapped → push permission prompt.
+            // whatsNewDone releases Wrapped (WrappedAutoOpen waits on it).
+            guard let note = await WhatsNew.pending() else { PushManager.shared.whatsNewDone = true; return }
             guard !bellOpen, !menuOpen, !searchOpen, !fullSearchOpen, !tourSettingsOpen,
-                  presentedBookSlug == nil, presentedProfileUsername == nil else { return }
+                  presentedBookSlug == nil, presentedProfileUsername == nil else {
+                PushManager.shared.whatsNewDone = true
+                return
+            }
             whatsNewNote = note
         }
         .sheet(item: $whatsNewNote) { note in
@@ -354,7 +360,10 @@ struct AppShell: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(Theme.bg)
-                .onDisappear { WhatsNew.markSeen(note) }
+                .onDisappear {
+                    WhatsNew.markSeen(note)
+                    PushManager.shared.whatsNewDone = true
+                }
         }
         .fullScreenCover(isPresented: $tourSettingsOpen) {
             NavigationStack {

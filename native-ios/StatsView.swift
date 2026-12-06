@@ -75,6 +75,10 @@ struct StatsView: View {
                 yearPills
                     .duoColumn(.left)
 
+                // Reopen Wrapped any time while it's available.
+                WrappedEntryCard()
+                    .duoColumn(.left)
+
                 if let data = model.data {
                     heroCards(data).duoColumn(.left)
                     miniStats(data).duoColumn(.left)

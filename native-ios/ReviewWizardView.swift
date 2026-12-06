@@ -1053,15 +1053,15 @@ struct ReviewShareSheet: View {
     private func save() {
         guard let image = current else { return }
         saveState = .saving
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else {
-                Task { @MainActor in saveState = .denied }
-                return
-            }
-            PHPhotoLibrary.shared().performChanges({
-                PHAssetChangeRequest.creationRequestForAsset(from: image)
-            }) { ok, _ in
-                Task { @MainActor in saveState = ok ? .saved : .failed }
+        // Through PhotoSaver (WrappedView.swift): the Photos change block must
+        // not inherit main-actor isolation, or Swift traps on PhotoKit's queue.
+        PhotoSaver.save(image: image) { result in
+            Task { @MainActor in
+                switch result {
+                case .saved: saveState = .saved
+                case .denied: saveState = .denied
+                case .failed: saveState = .failed
+                }
             }
         }
     }

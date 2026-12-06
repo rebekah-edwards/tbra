@@ -149,6 +149,8 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             homeContent
+                // tbr*a Wrapped opens itself once a year when available.
+                .modifier(WrappedAutoOpen())
                 .pushedScreenChrome()
                 .toolbar(.hidden, for: .navigationBar)
                 .appDestinations()
