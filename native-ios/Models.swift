@@ -262,6 +262,50 @@ struct ActivityItem: Codable, Hashable {
     /// The entry's note text — sent ONLY when its author marked it shared.
     let notePreview: String?
     let timestamp: String
+    // Reactions (2026-12-05). Optional: servers before that send none.
+    let reactionKey: String?
+    let reactions: ReactionCounts?
+    let myReaction: String?
+}
+
+/// Home friend-feed reactions — mirror of web src/lib/feed-reaction-types.ts
+/// (same keys, same order). One per reader per item, tapback style.
+enum FeedReaction: String, CaseIterable, Identifiable {
+    case heart, shocked, eyes, clap
+    var id: String { rawValue }
+    var glyph: String {
+        switch self {
+        case .heart: return "❤️"
+        case .shocked: return "😮"
+        case .eyes: return "👀"
+        case .clap: return "👏"
+        }
+    }
+    var label: String {
+        switch self {
+        case .heart: return "Love"
+        case .shocked: return "Shocked"
+        case .eyes: return "Eyes on it"
+        case .clap: return "Applause"
+        }
+    }
+}
+
+struct ReactionCounts: Codable, Hashable {
+    var heart = 0, shocked = 0, eyes = 0, clap = 0
+    subscript(r: FeedReaction) -> Int {
+        get {
+            switch r { case .heart: heart; case .shocked: shocked; case .eyes: eyes; case .clap: clap }
+        }
+        set {
+            switch r {
+            case .heart: heart = newValue
+            case .shocked: shocked = newValue
+            case .eyes: eyes = newValue
+            case .clap: clap = newValue
+            }
+        }
+    }
 }
 
 /// A reading note its author marked shared, as listed on their profile

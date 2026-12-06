@@ -135,6 +135,7 @@ const TABLES: Array<[string, string[], boolean]> = [
   ['user_page_counts',         ['user_id', 'book_id'],    true],   // 2026-11-19
   ['reading_sessions',         ['id'],                    true],
   ['reading_notes',            ['id'],                    false],
+  ['feed_reactions',           ['id'],                    true],
   // up_next is NOT in this list on purpose — it gets a dedicated whole-queue
   // mirror step below. Insert-only pulling could never work for it: removals
   // and reorders leave no per-row trace, and the UNIQUE(user_id, position)
@@ -153,6 +154,7 @@ const TABLES: Array<[string, string[], boolean]> = [
 // trips the index means "same logical row, different id" and must be merged,
 // not skipped (see the collision handler below).
 const NATURAL_KEYS: Record<string, { key: string[]; childRefs?: Array<[string, string]> }> = {
+  feed_reactions: { key: ['user_id', 'target_key'] },
   // Catalog-side twin (added 2026-08-08): a book rated on BOTH sides holds one
   // row per (book_id, category_id) on each, under different ids. Before this
   // entry the live row simply could not insert. It surfaced when 546 local

@@ -372,12 +372,15 @@ struct FriendsActivityRow: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    if item.hasQuote {
-                        FriendsReviewCard(item: item, onOpen: { onOpen(item) },
-                                          onProfile: { onProfile(item.user) })
-                    } else {
-                        FriendsActivityTile(item: item, height: rowHeight, onOpen: { onOpen(item) },
-                                            onProfile: { onProfile(item.user) })
+                    VStack(alignment: .leading, spacing: 6) {
+                        if item.hasQuote {
+                            FriendsReviewCard(item: item, onOpen: { onOpen(item) },
+                                              onProfile: { onProfile(item.user) })
+                        } else {
+                            FriendsActivityTile(item: item, height: rowHeight, onOpen: { onOpen(item) },
+                                                onProfile: { onProfile(item.user) })
+                        }
+                        FeedReactionBar(item: item, compact: true)
                     }
                 }
                 if let onSeeMore {
@@ -1110,5 +1113,104 @@ struct StreakRaceBar: View {
             }
         }
         .frame(height: height)
+    }
+}
+
+
+// ── Feed reactions (2026-12-05) — web components/home/feed-reactions.tsx ──
+// ❤️ 😮 👀 👏, one per reader per item: tap yours again to take it back, tap
+// another to switch. Sits BELOW its card, never inside it: every card is one
+// Button and SwiftUI swallows a Button nested in another Button's label.
+struct FeedReactionBar: View {
+    let item: ActivityItem
+    var compact = false
+
+    /// Local state after the reader taps; nil = what the server sent.
+    @State private var local: (counts: ReactionCounts, mine: FeedReaction?)? = nil
+    @State private var picking = false
+    @State private var busy = false
+
+    private var counts: ReactionCounts { local?.counts ?? item.reactions ?? ReactionCounts() }
+    private var mine: FeedReaction? { local.map(\.mine) ?? item.myReaction.flatMap(FeedReaction.init(rawValue:)) }
+
+    private struct ReactionRequest: Encodable, Sendable {
+        let targetKey: String
+        let reaction: String?
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(targetKey, forKey: .targetKey)
+            try c.encode(reaction, forKey: .reaction)   // explicit null = remove
+        }
+        enum CodingKeys: String, CodingKey { case targetKey, reaction }
+    }
+    private struct Reply: Decodable { let counts: ReactionCounts; let mine: String? }
+
+    var body: some View {
+        if let key = item.reactionKey {
+            HStack(spacing: compact ? 3 : 5) {
+                if picking {
+                    ForEach(FeedReaction.allCases) { r in
+                        Button { choose(r, key: key) } label: { chip(Text(r.glyph), selected: mine == r) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(r.label)
+                    }
+                } else {
+                    ForEach(FeedReaction.allCases.filter { counts[$0] > 0 }) { r in
+                        Button { choose(r, key: key) } label: {
+                            chip(HStack(spacing: 2) {
+                                Text(r.glyph)
+                                Text("\(counts[r])")
+                                    .font(Theme.body(10, .semibold))
+                                    .foregroundStyle(Theme.foreground.opacity(0.8))
+                            }, selected: mine == r)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(r.label): \(counts[r])\(mine == r ? ", yours" : "")")
+                    }
+                    Button { picking = true } label: {
+                        chip(Image(systemName: "face.smiling")
+                                .font(.system(size: compact ? 11 : 13, weight: .medium))
+                                .foregroundStyle(Theme.muted),
+                             selected: false)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Add a reaction")
+                }
+            }
+            .animation(.snappy(duration: 0.2), value: picking)
+        }
+    }
+
+    private func chip(_ content: some View, selected: Bool) -> some View {
+        content
+            .font(.system(size: compact ? 12 : 14))
+            .padding(.horizontal, compact ? 3 : 5)
+            .frame(minWidth: compact ? 24 : 28, minHeight: compact ? 24 : 28)
+            .background(selected ? Theme.accent.opacity(0.2) : Theme.surfaceAlt.opacity(0.8), in: Capsule())
+            .overlay(Capsule().stroke(selected ? Theme.accent.opacity(0.6) : .clear, lineWidth: 1))
+            .contentShape(Capsule())
+    }
+
+    private func choose(_ r: FeedReaction, key: String) {
+        guard !busy else { return }
+        let next: FeedReaction? = (mine == r) ? nil : r
+        let before = (counts, mine)
+        var c = counts
+        if let m = mine { c[m] = max(0, c[m] - 1) }
+        if let n = next { c[n] += 1 }
+        local = (c, next)
+        picking = false
+        busy = true
+        Task {
+            do {
+                let reply: Reply = try await APIClient.shared.request(
+                    "/api/v1/feed-reactions", method: "POST",
+                    json: ReactionRequest(targetKey: key, reaction: next?.rawValue))
+                local = (reply.counts, reply.mine.flatMap(FeedReaction.init(rawValue:)))
+            } catch {
+                local = before
+            }
+            busy = false
+        }
     }
 }

@@ -89,7 +89,7 @@ struct FriendsFeedView: View {
                     .padding(.bottom, 8)
 
                 ForEach(model.items, id: \.feedKey) { item in
-                    Group {
+                    VStack(alignment: .leading, spacing: 6) {
                         if item.hasQuote {
                             FriendsReviewCard(item: item, fullWidth: true, onOpen: { onOpen(item) },
                                               onProfile: { onProfile(item.user) })
@@ -97,6 +97,8 @@ struct FriendsFeedView: View {
                             FriendsActivityListRow(item: item, onOpen: { onOpen(item) },
                                                    onProfile: { onProfile(item.user) })
                         }
+                        // Reactions sit under the card (cards are Buttons).
+                        FeedReactionBar(item: item)
                     }
                     .onAppear { model.rowAppeared(item) }
                 }
