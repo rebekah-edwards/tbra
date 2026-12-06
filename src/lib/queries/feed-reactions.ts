@@ -1,7 +1,9 @@
 import { db } from "@/db";
-import { feedReactions, userFollows } from "@/db/schema";
+import { books, feedReactions, userFollows, users } from "@/db/schema";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { notifyUser } from "@/lib/push/notify";
 import {
+  FEED_REACTIONS,
   emptyReactionCounts,
   feedKeyOwner,
   isFeedReactionKey,
@@ -44,7 +46,7 @@ export async function setFeedReaction(
   userId: string,
   targetKey: string,
   reaction: FeedReactionKey | null,
-): Promise<{ ok: true; summary: ReactionSummary } | { ok: false; error: string; status: number }> {
+): Promise<{ ok: true; summary: ReactionSummary; notify: (() => Promise<void>) | null } | { ok: false; error: string; status: number }> {
   const owner = feedKeyOwner(targetKey);
   if (!owner) return { ok: false, error: "Unknown feed item.", status: 400 };
   if (owner !== userId) {
@@ -55,6 +57,12 @@ export async function setFeedReaction(
       .get();
     if (!follows) return { ok: false, error: "You can only react to people you follow.", status: 403 };
   }
+
+  const before = await db
+    .select({ reaction: feedReactions.reaction })
+    .from(feedReactions)
+    .where(and(eq(feedReactions.userId, userId), eq(feedReactions.targetKey, targetKey)))
+    .get();
 
   if (reaction === null) {
     await db.delete(feedReactions).where(and(eq(feedReactions.userId, userId), eq(feedReactions.targetKey, targetKey)));
@@ -68,5 +76,42 @@ export async function setFeedReaction(
       });
   }
   const summary = (await getReactionSummaries([targetKey], userId)).get(targetKey)!;
-  return { ok: true, summary };
+  // Tell the owner only about a FIRST reaction from this reader — switching
+  // or removing one stays quiet — and never about reacting to yourself.
+  const notify = reaction && !before && owner !== userId
+    ? () => notifyReactionOwner(userId, owner, targetKey, reaction)
+    : null;
+  return { ok: true, summary, notify };
+}
+
+const ITEM_PHRASE: Record<string, string> = {
+  review: "your review of",
+  rating: "your rating of",
+  completed: "you finishing",
+  currently_reading: "your progress in",
+  tbr: "you adding",
+};
+
+async function notifyReactionOwner(reactorId: string, ownerId: string, targetKey: string, reaction: FeedReactionKey) {
+  try {
+    const [type, , bookId] = targetKey.split(":");
+    const [reactor, book] = await Promise.all([
+      db.select({ displayName: users.displayName, username: users.username }).from(users).where(eq(users.id, reactorId)).get(),
+      db.select({ title: books.title, slug: books.slug }).from(books).where(eq(books.id, bookId)).get(),
+    ]);
+    if (!book) return;
+    const who = reactor?.displayName || (reactor?.username ? `@${reactor.username}` : "A friend");
+    const glyph = FEED_REACTIONS.find((r) => r.key === reaction)?.glyph ?? "";
+    const tail = type === "tbr" ? ` to your TBR` : "";
+    await notifyUser({
+      userId: ownerId,
+      type: "feed_reaction",
+      title: `${who} reacted ${glyph}`,
+      message: `${who} reacted ${glyph} to ${ITEM_PHRASE[type] ?? "your post about"} ${book.title}${tail}.`,
+      linkUrl: `/book/${book.slug ?? bookId}`,
+      collapseId: `reaction:${targetKey}`,
+    });
+  } catch (err) {
+    console.error("[feed-reactions] notify failed", err);
+  }
 }

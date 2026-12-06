@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { getApiUser } from "@/lib/auth";
 import { jsonError, jsonOk } from "@/lib/api/http";
 import { setFeedReaction } from "@/lib/queries/feed-reactions";
@@ -24,5 +25,7 @@ export async function POST(req: Request) {
 
   const res = await setFeedReaction(user.userId, targetKey, reaction);
   if (!res.ok) return jsonError(res.error, res.status);
+  // Bell row + push to the item's owner, after the response goes out.
+  if (res.notify) after(res.notify);
   return jsonOk({ counts: res.summary.counts, mine: res.summary.mine });
 }

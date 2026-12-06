@@ -883,6 +883,22 @@ export const userNotifications = sqliteTable("user_notifications", {
   index("user_notifications_user_idx").on(table.userId),
 ]);
 
+// ─── Push devices (2026-12-05) ───
+// One row per device token (APNs for now). environment = 'sandbox' for Debug
+// builds, 'production' for TestFlight / App Store — they use different APNs
+// hosts. Tokens APNs reports as dead are deleted on send.
+
+export const pushDevices = sqliteTable("push_devices", {
+  token: text("token").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id),
+  platform: text("platform").notNull().default("ios"),
+  environment: text("environment").notNull().default("production"),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+}, (table) => [
+  index("push_devices_user_idx").on(table.userId),
+]);
+
 // ─── Author accounts (2026-11-25) ───
 // A reader account linked to an `authors` row, approved by a person on the
 // team. Two ways in: the author asks from their author page ("Claim this
