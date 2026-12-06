@@ -44,6 +44,7 @@ import { isLikelyNonEnglish } from "../src/lib/enrichment/enrichable";
 import { findCanonicalForEdition } from "../src/lib/enrichment/canonical-edition";
 import { enrichBook } from "../src/lib/enrichment/enrich-book";
 import { NYT_LISTS, NYT_DELAY_MS, fetchNytList, upsertNytEntries } from "../src/lib/enrichment/nyt";
+import { assignBookSlug } from "../src/lib/utils/slugify";
 
 const NONFICTION_GENRES = new Set([
   "Nonfiction", "Biography", "Memoir", "Self-Help", "True Crime", "Philosophy",
@@ -642,6 +643,11 @@ async function importBook(query: string, seed?: ImportSeed): Promise<number> {
         if (olKey) authorOlKeys.push(olKey);
       }
     }
+
+    // Slug — public book URLs are slug-based. Until 2026-11-27 this lane never
+    // assigned one, so every book it published (~40/night) had slug=NULL and
+    // no shareable URL; scripts/backfill-null-slugs.ts cleared 4,037 of them.
+    await assignBookSlug(book.id, result.title, result.author_name?.[0] ?? "");
 
     // Genres
     for (const genreName of genreNames) {
