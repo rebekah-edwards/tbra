@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
 import { getFollowedUserIds } from "@/lib/queries/follows";
 import { getBrowseBooks, type BrowseFilters, type BrowseResult } from "@/lib/queries/browse";
@@ -60,6 +61,11 @@ export default async function BrowsePage({
   return (
     <Suspense>
       <BrowseClient isLoggedIn={!!user} hasFollows={followedIds.length > 0} initial={initial} />
+      {/* Plain link into the A–Z directory: Browse loads more books by
+          infinite scroll, which crawlers never trigger. */}
+      <p className="mt-8 text-center text-sm text-muted">
+        Looking for a specific title? <Link href="/books" className="text-neon-blue">Browse all books A–Z</Link>
+      </p>
     </Suspense>
   );
 }

@@ -16,6 +16,9 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: BASE_URL },
     { url: `${BASE_URL}/discover` },
     { url: `${BASE_URL}/browse` },
+    // A–Z book directory: the crawl path into every indexable book page.
+    { url: `${BASE_URL}/books` },
+    ...["0-9", ..."abcdefghijklmnopqrstuvwxyz".split("")].map((l) => ({ url: `${BASE_URL}/books/${l}` })),
     { url: `${BASE_URL}/methodology` },
     { url: `${BASE_URL}/contact` },
   ];

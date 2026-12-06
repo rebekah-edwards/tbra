@@ -289,6 +289,7 @@ export default async function RootLayout({
             <div className="flex items-center justify-between gap-6 border-t border-foreground/10 pt-5">
               <span className="logo-gradient font-logo text-base tracking-tight">tbr*a</span>
               <nav aria-label="Footer" className="flex items-center gap-6 text-sm text-muted">
+                <Link href="/books" className="hover:text-foreground transition-colors">All Books A–Z</Link>
                 <Link href="/methodology" className="hover:text-foreground transition-colors">Our Methodology</Link>
                 <Link href="/contact" className="hover:text-foreground transition-colors">Contact</Link>
                 <Link href="/terms" className="hover:text-foreground transition-colors">Terms</Link>

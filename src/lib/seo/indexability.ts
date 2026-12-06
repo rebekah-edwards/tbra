@@ -5,6 +5,7 @@
  * job must never be able to noindex the whole site.
  */
 import { cache } from "react";
+import { unstable_cache } from "next/cache";
 import type { Metadata } from "next";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -166,3 +167,74 @@ export const SITEMAP_HEADERS = {
   "Content-Type": "application/xml",
   "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400",
 };
+
+// ── A–Z book directory (/books) + sitemap-index lastmods (2026-12-05) ──
+// Indexing had not improved because Google found almost no page linking to
+// the core set: the homepage links ~18 books, Browse 24 (infinite scroll, no
+// crawlable page 2). /books lists every indexable book, A–Z, server-rendered
+// and linked from the site footer, so each one is two clicks from anywhere.
+
+export const DIRECTORY_LETTERS = ["0-9", ..."abcdefghijklmnopqrstuvwxyz".split("")] as const;
+
+export interface DirectoryBook { slug: string; title: string; authors: string | null }
+
+/** Directory bucket for a slug: its first character, digits grouped. */
+const letterSql = sql`CASE WHEN substr(b.slug, 1, 1) BETWEEN '0' AND '9' THEN '0-9' ELSE substr(b.slug, 1, 1) END`;
+
+export async function countIndexableBooksByLetter(): Promise<Record<string, number>> {
+  const rows = await all(sql`
+    SELECT ${letterSql} AS l, COUNT(*) AS n FROM seo_index_books x
+    JOIN books b ON b.id = x.book_id
+    WHERE b.visibility = 'public' AND b.slug IS NOT NULL
+    GROUP BY l
+  `);
+  const out: Record<string, number> = {};
+  for (const r of rows) out[String(r.l)] = Number(r.n ?? 0);
+  return out;
+}
+
+export async function listIndexableBooksByLetter(letter: string, limit: number, offset: number): Promise<DirectoryBook[]> {
+  const rows = await all(sql`
+    SELECT b.slug AS slug, b.title AS title,
+           (SELECT GROUP_CONCAT(a.name, ', ') FROM book_authors ba JOIN authors a ON a.id = ba.author_id
+             WHERE ba.book_id = b.id AND ba.role = 'author') AS authors
+    FROM seo_index_books x
+    JOIN books b ON b.id = x.book_id
+    WHERE b.visibility = 'public' AND b.slug IS NOT NULL AND ${letterSql} = ${letter}
+    ORDER BY b.slug LIMIT ${limit} OFFSET ${offset}
+  `);
+  return rows.map((r) => ({
+    slug: String(r.slug),
+    title: String(r.title),
+    authors: r.authors ? String(r.authors) : null,
+  }));
+}
+
+/** Newest content date per book sitemap chunk (same slug order + page size
+ *  as sitemap-books/[page]), so the index can carry a truthful <lastmod>. */
+export async function bookSitemapChunkLastmods(perPage: number): Promise<(string | null)[]> {
+  const rows = await all(sql`
+    SELECT b.updated_at AS updated_at FROM seo_index_books x
+    JOIN books b ON b.id = x.book_id
+    WHERE b.visibility = 'public' AND b.slug IS NOT NULL
+    ORDER BY b.slug
+  `);
+  const out: (string | null)[] = [];
+  rows.forEach((r, i) => {
+    const chunk = Math.floor(i / perPage);
+    const d = toLastmod(r.updated_at);
+    if (d && (!out[chunk] || d > out[chunk]!)) out[chunk] = d;
+    else if (out[chunk] === undefined) out[chunk] = null;
+  });
+  return out;
+}
+
+/** Newest lastmod in a list of entries (for the authors/series sitemaps). */
+export function newestLastmod(entries: SitemapEntry[]): string | null {
+  let best: string | null = null;
+  for (const e of entries) if (e.lastmod && (!best || e.lastmod > best)) best = e.lastmod;
+  return best;
+}
+
+/** Letter counts change at most daily (the core set rebuilds once a day). */
+export const cachedLetterCounts = unstable_cache(countIndexableBooksByLetter, ["books-directory-letter-counts"], { revalidate: 3600 });
