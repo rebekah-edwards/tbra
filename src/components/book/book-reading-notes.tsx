@@ -44,6 +44,9 @@ export function NoteCard({
   const mood = note.mood ? MOOD_MAP[note.mood] : null;
   const pace = note.pace ? PACE_MAP[note.pace] : null;
   const isPrivate = note.isPrivate !== false; // default to private if undefined
+  // Set when the reader flips this note from private to shared, so the
+  // spoiler reminder shows right then (not on every shared note forever).
+  const [justShared, setJustShared] = useState(false);
 
   return (
     <div className="rounded-xl border border-border/50 bg-surface p-4 space-y-2">
@@ -71,7 +74,7 @@ export function NoteCard({
         <span className="ml-auto flex items-center gap-2">
           {onTogglePrivacy && (
             <button
-              onClick={() => onTogglePrivacy(note.id)}
+              onClick={() => { setJustShared(isPrivate); onTogglePrivacy(note.id); }}
               disabled={isPending}
               className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium transition-all ${
                 isPrivate
@@ -119,6 +122,11 @@ export function NoteCard({
       <p className="text-sm text-foreground/90 leading-relaxed whitespace-pre-wrap">
         {note.noteText}
       </p>
+      {justShared && !isPrivate && (
+        <p className="text-xs text-muted leading-snug">
+          Please make sure this note doesn't include spoilers for anyone who hasn't read the book yet.
+        </p>
+      )}
     </div>
   );
 }

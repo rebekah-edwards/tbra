@@ -1,6 +1,18 @@
 import { db } from "@/db";
 import { sql, type SQL } from "drizzle-orm";
 import { booksFrom, withCoveredIndex } from "@/lib/queries/covered-books-index";
+import { GENRE_GROUPS, isGenreGroup } from "@/lib/genre-groups";
+
+/** SQL boolean for "genre name column belongs to this umbrella group" (SQLite has no regex). */
+function genreGroupSql(group: string, nameCol: SQL): SQL {
+  const def = GENRE_GROUPS[group];
+  const padded = sql`(' ' || lower(${nameCol}) || ' ')`;
+  const inc = sql.join(def.include.map((x) => sql`${padded} LIKE ${`%${x}%`}`), sql` OR `);
+  const exc = def.exclude.length
+    ? sql.join(def.exclude.map((x) => sql`${padded} NOT LIKE ${`%${x}%`}`), sql` AND `)
+    : sql`1`;
+  return sql`((${inc}) AND (${exc}))`;
+}
 
 export interface BrowseBook {
   id: string;
@@ -51,7 +63,10 @@ export async function getBrowseBooks(
     sql`b.cover_image_url IS NOT NULL`,
   ];
 
-  if (filters.genre) {
+  if (filters.genre && isGenreGroup(filters.genre)) {
+    // Umbrella filter ("Military") — any member genre (lib/genre-groups.ts).
+    conditions.push(sql`b.id IN (SELECT bg.book_id FROM book_genres bg JOIN genres g ON bg.genre_id = g.id WHERE ${genreGroupSql(filters.genre, sql`g.name`)})`);
+  } else if (filters.genre) {
     conditions.push(sql`b.id IN (SELECT bg.book_id FROM book_genres bg JOIN genres g ON bg.genre_id = g.id WHERE g.name = ${filters.genre})`);
   }
 

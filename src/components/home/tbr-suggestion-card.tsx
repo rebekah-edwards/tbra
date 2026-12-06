@@ -33,7 +33,7 @@ export function TbrSuggestionCard({ initialBook }: TbrSuggestionCardProps) {
     return (
       <div className="rounded-[18px] border border-foreground/10 bg-surface/60 p-6 text-center">
         <p className="text-sm text-muted">
-          No owned TBR books yet.{" "}
+          Nothing on your TBR yet.{" "}
           <Link href="/search" className="font-medium text-neon-blue hover:text-neon-blue/80">
             Find books to add
           </Link>

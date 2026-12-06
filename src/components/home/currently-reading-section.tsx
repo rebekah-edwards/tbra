@@ -199,6 +199,12 @@ function TrackSheet({
           {shareNote ? "Friends can see this note" : "Share this note with friends"}
         </span>
       </label>
+      {/* Spoiler reminder (Rebekah, 2026-12-05): plain text, not a callout box. */}
+      {shareNote && (
+        <p className="text-xs text-muted leading-snug -mt-1">
+          Please make sure this note doesn't include spoilers for anyone who hasn't read the book yet.
+        </p>
+      )}
 
       {buddyReadId && (
         <label className="flex items-center gap-2 cursor-pointer">

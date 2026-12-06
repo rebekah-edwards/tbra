@@ -1,5 +1,6 @@
 "use client";
 
+import { bookMatchesGenreFilter, genreGroupCounts } from "@/lib/genre-groups";
 import { memo, useState, useMemo, useRef, useEffect, useCallback, useDeferredValue } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
@@ -161,8 +162,8 @@ function applyAdvancedFilters(
   }
 
   if (filters.genre) {
-    const g = filters.genre.toLowerCase();
-    result = result.filter((b) => b.genres.some((bg) => bg.toLowerCase() === g));
+    const g = filters.genre;
+    result = result.filter((b) => bookMatchesGenreFilter(b.genres, g));
   }
 
   if (filters.minRating && filters.minRating > 0) {
@@ -434,9 +435,17 @@ export function LibraryClient({ books, contentPrefs = {} }: { books: UserBookWit
         genreCounts.set(g, (genreCounts.get(g) ?? 0) + 1);
       }
     }
-    return Array.from(genreCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([name, count]) => ({ name, count }));
+    // Umbrella groups ("Military") lead the row so they're never cut off by
+    // the 20-pill limit; a plain genre with the same name is folded into it.
+    const groups = genreGroupCounts(baseFiltered.map((b) => b.genres));
+    const groupNames = new Set(groups.map((g) => g.name));
+    return [
+      ...groups,
+      ...Array.from(genreCounts.entries())
+        .filter(([name]) => !groupNames.has(name))
+        .sort((a, b) => b[1] - a[1])
+        .map(([name, count]) => ({ name, count })),
+    ];
   }, [baseFiltered]);
 
   // Get available completion years from the current tab's books

@@ -27,9 +27,28 @@ export interface TbrSuggestion {
 }
 
 /**
- * Get a random owned + unread TBR book for the user, with a contextual reason.
+ * Pick from your shelf: a random unread TBR book, OWNED first. Only when no
+ * owned TBR book passes the filters does it fall back to anything on the TBR
+ * (Rebekah, 2026-12-05 — it used to draw from the whole TBR every time).
  */
 export async function getRandomOwnedTbrBook(userId: string): Promise<TbrSuggestion | null> {
+  const row = (await pickTbrCandidate(userId, true)) ?? (await pickTbrCandidate(userId, false));
+  if (!row) return null;
+  return buildSuggestion(userId, row);
+}
+
+type TbrCandidate = {
+  id: string;
+  slug: string | null;
+  title: string;
+  coverImageUrl: string | null;
+  audiobookCoverUrl: string | null;
+  pages: number | null;
+  isBoxSet: boolean | null;
+  ownedFormats: string | null;
+};
+
+async function pickTbrCandidate(userId: string, ownedOnly: boolean): Promise<TbrCandidate | null> {
   // Fetch a pool of candidates and filter client-side for English titles / no box sets
   const candidates = await db
     .select({
@@ -52,10 +71,13 @@ export async function getRandomOwnedTbrBook(userId: string): Promise<TbrSuggesti
         // Exclude books with future publication dates
         sql`(${books.publicationDate} IS NULL OR ${books.publicationDate} <= date('now'))`,
         sql`(${books.publicationYear} IS NULL OR ${books.publicationYear} <= cast(strftime('%Y', 'now') as integer))`,
+        ownedOnly
+          ? sql`(${userBookState.ownedFormats} IS NOT NULL AND ${userBookState.ownedFormats} NOT IN ('', '[]'))`
+          : undefined,
       )
     )
     .orderBy(sql`RANDOM()`)
-    .limit(20)
+    .limit(40)
     .all();
 
   // Filter: English, no box sets, no mid-series title heuristic
@@ -131,7 +153,10 @@ export async function getRandomOwnedTbrBook(userId: string): Promise<TbrSuggesti
     }
     return false;
   });
-  if (!row) return null;
+  return (row as TbrCandidate | undefined) ?? null;
+}
+
+async function buildSuggestion(userId: string, row: TbrCandidate): Promise<TbrSuggestion> {
 
   // Build contextual reason
   const isOwned = row.ownedFormats != null && row.ownedFormats !== "[]" && row.ownedFormats !== "";

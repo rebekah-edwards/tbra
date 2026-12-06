@@ -1,5 +1,6 @@
 "use client";
 
+import { bookMatchesGenreFilter, genreGroupCounts } from "@/lib/genre-groups";
 import { useState, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -83,16 +84,22 @@ export function ShelfViewClient({ books: initialBooks, accentColor, userAvatarUr
         counts.set(g, (counts.get(g) ?? 0) + 1);
       }
     }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([name]) => name);
+    // Umbrella groups ("Military") first; a same-named plain genre folds in.
+    const groups = genreGroupCounts(initialBooks.map((b) => b.genres)).map((g) => g.name);
+    return [
+      ...groups,
+      ...Array.from(counts.entries())
+        .filter(([name]) => !groups.includes(name))
+        .sort((a, b) => b[1] - a[1])
+        .map(([name]) => name),
+    ];
   }, [initialBooks]);
 
   // Apply filters then sort
   const displayBooks = useMemo(() => {
     let filtered = initialBooks;
     if (genreFilter) {
-      filtered = filtered.filter((b) => b.genres.includes(genreFilter));
+      filtered = filtered.filter((b) => bookMatchesGenreFilter(b.genres, genreFilter));
     }
     if (ownershipFilter === "owned") {
       filtered = filtered.filter((b) => b.ownedFormats.length > 0);

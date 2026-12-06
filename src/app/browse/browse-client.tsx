@@ -243,6 +243,7 @@ export function BrowseClient({ isLoggedIn, hasFollows, initial = null }: BrowseC
               <option value="Epic Fantasy">Epic Fantasy</option>
               <option value="Romantasy">Romantasy</option>
               <option value="Grimdark">Grimdark</option>
+              <option value="Military">Military</option>
               <option value="LitRPG">LitRPG</option>
               <option value="Dystopian">Dystopian</option>
               <option value="Adventure">Adventure</option>
