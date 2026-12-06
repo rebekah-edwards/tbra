@@ -74,9 +74,13 @@ final class WrappedStatus {
 
     var available: Bool { meta?.available == true }
 
+    /// Fetches once per launch on success. A FAILED check is retried on the
+    /// next call (Home/Stats appearing, the app returning to the foreground):
+    /// marking it checked on failure hid Wrapped for the whole session when
+    /// the first request landed while the server was restarting (2026-12-05).
     func refresh() async {
-        if checked { return }
-        meta = await WrappedModel.fetchMeta()
+        if checked, meta != nil { return }
+        if let fetched = await WrappedModel.fetchMeta() { meta = fetched }
         checked = true
     }
 
@@ -285,6 +289,9 @@ struct WrappedReplayCard: View {
             }
         }
         .task { await status.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            Task { await status.refresh() }
+        }
     }
 }
 
