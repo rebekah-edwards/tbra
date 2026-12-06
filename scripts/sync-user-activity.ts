@@ -22,8 +22,10 @@
  *   - Tables without updated_at are insert-only in both directions.
  *   - up_next syncs as a whole queue per user, newest side wins (same rule
  *     as sync-pull / sync-push 5f).
- *   - NOTHING is ever deleted on live; locally only a natural-key twin being
- *     replaced by its live counterpart is deleted.
+ *   - Deletions by APP_USERS propagate both ways via the `sync_seen_keys`
+ *     baseline (2026-12-05; see MAX_DELETES_PER_TABLE). Nothing else is
+ *     ever deleted on live; locally a natural-key twin being replaced by its
+ *     live counterpart is also deleted.
  *
  * PUSH SAFETY FILTER: the →live direction only moves rows belonging to the
  * accounts that actually write through the local v1 API (Rebekah + the test
@@ -199,6 +201,40 @@ function pushable(spec: TableSpec, row: any): boolean {
   return stamps.some((s) => s >= APP_ERA_EFFECTIVE);
 }
 
+/** Owner of a row (local OR live), or undefined when the table has no owner column. */
+function ownerOf(spec: TableSpec, row: any): string | undefined {
+  const o = spec.ownerViaShelf
+    ? localShelfOwner?.get(String(row.shelf_id))
+    : row[spec.userCol ?? 'user_id'];
+  return o ? String(o) : undefined;
+}
+
+/**
+ * DELETION PROPAGATION (added 2026-12-05).
+ *
+ * The bug: Rebekah deleted a reading note on "Scythe" in the TestFlight app
+ * (writes to live). Live hard-deleted the row; her Mac still had it; the next
+ * 30-min run saw "local row live doesn't have, owner is an APP_USER" and
+ * pushed it back. Any hard delete by an APP_USER — notes, favorites, follows,
+ * shelf removals, reviews/ratings/sessions from remove-from-library — came
+ * back the same way, in either direction.
+ *
+ * The fix is a three-way sync: `sync_seen_keys` (local only) records every
+ * APP_USER-owned key that was on BOTH sides at the end of the last run. Next
+ * run, a seen key missing from one side was deleted there on purpose, so the
+ * other side deletes it too instead of copying it back. A key never seen
+ * before is new and copies across as always.
+ *
+ * Safety: only APP_USER rows are tracked (everyone else's local-only rows are
+ * ghosts the push filter already ignores). A table with no baseline yet (first
+ * run) only records one. If a single run would delete more than
+ * SYNC_MAX_DELETES rows from one table the table is skipped entirely for that
+ * run (nothing deleted, nothing resurrected) and an error is logged, so a bad
+ * fetch can never turn into a mass delete. The baseline lives in tbra.db, so
+ * restoring the DB from a backup restores a matching baseline with it.
+ */
+const MAX_DELETES_PER_TABLE = Number(process.env.SYNC_MAX_DELETES ?? 100);
+
 const TABLES: TableSpec[] = [
   { name: 'users',                      pk: ['id'], hasUpdatedAt: true, userCol: 'id', noPush: true },
   { name: 'user_book_state',            pk: ['user_id', 'book_id'], hasUpdatedAt: true },
@@ -248,6 +284,11 @@ const TABLES: TableSpec[] = [
   });
   const local = new Database(path.join(process.cwd(), 'data', 'tbra.db'));
   local.pragma('foreign_keys = OFF');
+  local.exec(`CREATE TABLE IF NOT EXISTS sync_seen_keys (
+    table_name TEXT NOT NULL,
+    pk TEXT NOT NULL,
+    PRIMARY KEY (table_name, pk)
+  )`);
 
   const key = (row: any, cols: string[]) => cols.map((c) => String(row[c])).join('\x1f');
 
@@ -294,7 +335,61 @@ const TABLES: TableSpec[] = [
       console.log(`  ✗  ${spec.name}: fetch failed`);
       continue;
     }
-    const localRows = local.prepare(`SELECT ${cols.join(',')} FROM ${spec.name}`).all() as any[];
+    let localRows = local.prepare(`SELECT ${cols.join(',')} FROM ${spec.name}`).all() as any[];
+
+    // ── Deletion propagation (see MAX_DELETES_PER_TABLE header) ──
+    const tracksDeletes = !spec.noPush;
+    const mine = (r: any) => { const o = ownerOf(spec, r); return !!o && APP_USERS.has(o); };
+    let deletedLocal = 0, deletedLive = 0;
+    const retryDeleteKeys = new Set<string>();
+    const pkWhere = spec.pk.map((c) => `${c} = ?`).join(' AND ');
+    if (tracksDeletes) {
+      const seen = new Set(
+        (local.prepare('SELECT pk FROM sync_seen_keys WHERE table_name = ?').all(spec.name) as any[])
+          .map((r) => String(r.pk)));
+      if (seen.size > 0) {
+        const liveKeys = new Set(liveRows.map((r) => key(r, spec.pk)));
+        const localKeys = new Set(localRows.map((r) => key(r, spec.pk)));
+        const goneFromLive = localRows.filter((r) => {
+          const k = key(r, spec.pk); return seen.has(k) && !liveKeys.has(k) && mine(r);
+        });
+        const goneFromLocal = liveRows.filter((r) => {
+          const k = key(r, spec.pk); return seen.has(k) && !localKeys.has(k) && mine(r);
+        });
+        if (goneFromLive.length > MAX_DELETES_PER_TABLE || goneFromLocal.length > MAX_DELETES_PER_TABLE) {
+          errors.push(`${spec.name} deletes: ${goneFromLive.length} gone from live / ${goneFromLocal.length} gone from local exceeds SYNC_MAX_DELETES=${MAX_DELETES_PER_TABLE}; table skipped this run`);
+          console.log(`  ✗  ${spec.name}: delete cap exceeded — skipped`);
+          continue;
+        }
+        // Deleted on live → delete locally (children first, so reviews leave no orphans).
+        for (const r of goneFromLive) {
+          for (const [child, col] of spec.childRefs ?? []) {
+            try { local.prepare(`DELETE FROM ${child} WHERE ${col} = ?`).run(r.id); } catch { /* child table may not exist */ }
+          }
+          local.prepare(`DELETE FROM ${spec.name} WHERE ${pkWhere}`).run(...spec.pk.map((c) => r[c]));
+          deletedLocal++;
+        }
+        // Deleted locally (the Debug app) → delete on live.
+        for (const r of goneFromLocal) {
+          try {
+            for (const [child, col] of spec.childRefs ?? []) {
+              await remote.execute({ sql: `DELETE FROM ${child} WHERE ${col} = ?`, args: [r.id] });
+            }
+            await remote.execute({ sql: `DELETE FROM ${spec.name} WHERE ${pkWhere}`, args: spec.pk.map((c) => r[c]) });
+            deletedLive++;
+          } catch (e: any) {
+            // Still dropped from liveRows below so it isn't pulled back; the
+            // key stays in the baseline, so the next run retries the delete.
+            errors.push(`${spec.name} live delete: ${e.message.slice(0, 100)}`);
+            retryDeleteKeys.add(key(r, spec.pk));
+          }
+        }
+        const goneLocalKeys = new Set(goneFromLocal.map((r) => key(r, spec.pk)));
+        const goneLiveKeys = new Set(goneFromLive.map((r) => key(r, spec.pk)));
+        liveRows = liveRows.filter((r) => !goneLocalKeys.has(key(r, spec.pk)));
+        localRows = localRows.filter((r) => !goneLiveKeys.has(key(r, spec.pk)));
+      }
+    }
 
     const liveByPk = new Map(liveRows.map((r) => [key(r, spec.pk), r]));
     const localByPk = new Map(localRows.map((r) => [key(r, spec.pk), r]));
@@ -311,7 +406,8 @@ const TABLES: TableSpec[] = [
       `DELETE FROM ${spec.name} WHERE ${spec.pk.map((c) => `${c} = ?`).join(' AND ')}`);
 
     let toLocal = 0, toLive = 0, mergedLocal = 0, mergedLive = 0;
-    const liveWrites: Array<{ sql: string; args: any[] }> = [];
+    const liveWrites: Array<{ sql: string; args: any[]; insertKey?: string }> = [];
+    const insertedLiveKeys = new Set<string>();
 
     // ── live → local ──
     for (const row of liveRows) {
@@ -380,15 +476,40 @@ const TABLES: TableSpec[] = [
       liveWrites.push({
         sql: `INSERT OR IGNORE INTO ${spec.name} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`,
         args: cols.map((c) => row[c]),
+        insertKey: key(row, spec.pk),
       });
       toLive++;
     }
 
     for (const w of liveWrites) {
-      try { await remote.execute({ sql: w.sql, args: w.args }); }
+      try {
+        await remote.execute({ sql: w.sql, args: w.args });
+        if (w.insertKey) insertedLiveKeys.add(w.insertKey);
+      }
       catch (e: any) {
         totals.errors++;
         errors.push(`${spec.name} live write: ${e.message.slice(0, 100)}`);
+      }
+    }
+
+    // ── Rebuild this table's deletion baseline: APP_USER keys now on BOTH sides ──
+    // (plus keys whose live delete failed, so the next run retries the delete
+    // instead of pulling the row back down).
+    if (tracksDeletes) {
+      try {
+        const liveNow = new Set([...liveRows.map((r) => key(r, spec.pk)), ...insertedLiveKeys]);
+        const both = (local.prepare(`SELECT ${cols.join(',')} FROM ${spec.name}`).all() as any[])
+          .filter((r) => mine(r))
+          .map((r) => key(r, spec.pk))
+          .filter((k) => liveNow.has(k));
+        const ins = local.prepare('INSERT OR IGNORE INTO sync_seen_keys (table_name, pk) VALUES (?, ?)');
+        local.transaction(() => {
+          local.prepare('DELETE FROM sync_seen_keys WHERE table_name = ?').run(spec.name);
+          for (const k of both) ins.run(spec.name, k);
+          for (const k of retryDeleteKeys) ins.run(spec.name, k);
+        })();
+      } catch (e: any) {
+        errors.push(`${spec.name} baseline: ${e.message.slice(0, 100)}`);
       }
     }
 
@@ -397,6 +518,8 @@ const TABLES: TableSpec[] = [
     if (toLive) parts.push(`→live ${toLive}`);
     if (mergedLocal) parts.push(`merged local ${mergedLocal}`);
     if (mergedLive) parts.push(`merged live ${mergedLive}`);
+    if (deletedLocal) parts.push(`deleted local ${deletedLocal}`);
+    if (deletedLive) parts.push(`deleted live ${deletedLive}`);
     console.log(`  ${parts.length ? '✓' : '·'}  ${spec.name.padEnd(34)} ${parts.join(', ') || 'in sync'}`);
     totals.toLocal += toLocal; totals.toLive += toLive;
     totals.mergedLocal += mergedLocal; totals.mergedLive += mergedLive;

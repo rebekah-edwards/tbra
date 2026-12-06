@@ -153,9 +153,9 @@ struct TbrSuggestionCard: View {
                 .overlay(RoundedRectangle(cornerRadius: DesignPreview.on ? 18 : 12)
                     .stroke(DesignPreview.on ? Theme.foreground.opacity(0.10) : Theme.border, lineWidth: 1))
             } else {
-                // Empty state: "No owned TBR books yet. Find books to add"
+                // Empty state: "Nothing on your TBR yet. Find books to add"
                 HStack(spacing: 4) {
-                    Text("No owned TBR books yet.")
+                    Text("Nothing on your TBR yet.")
                         .font(Theme.body(14))
                         .foregroundStyle(Theme.muted)
                     Button { openSearch() } label: {

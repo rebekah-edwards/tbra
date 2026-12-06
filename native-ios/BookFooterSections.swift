@@ -263,13 +263,10 @@ struct WhatReadersThinkSection: View {
             SectionHeading("What Readers Think")
             VStack(spacing: 10) {
                 ForEach(summary.topReviews) { review in
-                    NavigationLink(value: ReviewsRoute(
+                    card(review, route: ReviewsRoute(
                         bookIdOrSlug: bookIdOrSlug,
                         bookTitle: bookTitle,
-                        scrollToReviewId: review.id)) {
-                        card(review)
-                    }
-                    .buttonStyle(.plain)
+                        scrollToReviewId: review.id))
                 }
             }
             NavigationLink(value: ReviewsRoute(bookIdOrSlug: bookIdOrSlug, bookTitle: bookTitle)) {
@@ -295,37 +292,61 @@ struct WhatReadersThinkSection: View {
         return "tbr*a reader"
     }
 
-    private func card(_ r: CompactReview) -> some View {
+    // The reviewer (avatar + name) opens their profile; everything else on the
+    // card opens the review in the full list. Two sibling links rather than one
+    // link wrapping the card: a link nested inside another link's label never
+    // receives the tap (Rebekah, 2026-12-05: names didn't click through).
+    private func card(_ r: CompactReview, route: ReviewsRoute) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                avatar(r)
-                Text(name(r))
-                    .font(Theme.body(14, .semibold))
-                    .italic(r.isAnonymous)
-                    .foregroundStyle(r.isAnonymous ? Theme.muted : Theme.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: 6)
-                if let rating = r.overallRating {
+                reviewer(r)
+                NavigationLink(value: route) {
                     HStack(spacing: 5) {
-                        StarRow(rating: rating, size: 11)
-                        Text(friendsRatingText(rating))
-                            .font(Theme.body(12, .semibold))
-                            .foregroundStyle(Theme.foreground)
+                        Spacer(minLength: 6)
+                        if let rating = r.overallRating {
+                            StarRow(rating: rating, size: 11)
+                            Text(friendsRatingText(rating))
+                                .font(Theme.body(12, .semibold))
+                                .foregroundStyle(Theme.foreground)
+                        }
                     }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
-            Text(r.reviewTextPlain)
-                .font(Theme.body(14))
-                .foregroundStyle(Theme.foreground.opacity(0.8))
-                .lineSpacing(2)
-                .lineLimit(6)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            NavigationLink(value: route) {
+                Text(r.reviewTextPlain)
+                    .font(Theme.body(14))
+                    .foregroundStyle(Theme.foreground.opacity(0.8))
+                    .lineSpacing(2)
+                    .lineLimit(6)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
         .padding(14)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.foreground.opacity(0.1), lineWidth: 1))
         .contentShape(RoundedRectangle(cornerRadius: 18))
+    }
+
+    @ViewBuilder private func reviewer(_ r: CompactReview) -> some View {
+        let label = HStack(spacing: 10) {
+            avatar(r)
+            Text(name(r))
+                .font(Theme.body(14, .semibold))
+                .italic(r.isAnonymous)
+                .foregroundStyle(r.isAnonymous ? Theme.muted : Theme.foreground)
+                .lineLimit(1)
+        }
+        if !r.isAnonymous, let username = r.username, !username.isEmpty {
+            NavigationLink(value: UserRoute(username: username)) { label }
+                .buttonStyle(.plain)
+        } else {
+            label
+        }
     }
 
     @ViewBuilder private func avatar(_ r: CompactReview) -> some View {

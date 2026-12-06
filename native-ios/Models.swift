@@ -767,3 +767,37 @@ enum FormatIcon {
         return "books.vertical"
     }
 }
+
+// ── Umbrella genre filters — mirror of web src/lib/genre-groups.ts ──
+// "Military" gathers Military Sci-Fi, Military Fiction, War, World War II,
+// Naval Warfare… (a reader asked to filter by it, 2026-12-05). Change both.
+enum GenreGroups {
+    static let groups: [(name: String, include: [String], exclude: [String])] = [
+        ("Military",
+         ["militar", " war ", "wartime", "warfare", "world war", "soldier", "special forces"],
+         ["spiritual warfare", "star wars", "cold war"]),
+    ]
+
+    static func isGroup(_ name: String) -> Bool { groups.contains { $0.name == name } }
+
+    static func genre(_ genre: String, inGroup group: String) -> Bool {
+        guard let def = groups.first(where: { $0.name == group }) else { return false }
+        let padded = " \(genre.lowercased()) "
+        if def.exclude.contains(where: { padded.contains($0) }) { return false }
+        return def.include.contains(where: { padded.contains($0) })
+    }
+
+    /// A group name matches any member genre; any other name matches exactly.
+    static func matches(_ bookGenres: [String], filter: String) -> Bool {
+        if isGroup(filter) { return bookGenres.contains { genre($0, inGroup: filter) } }
+        return bookGenres.contains { $0.caseInsensitiveCompare(filter) == .orderedSame }
+    }
+
+    /// Groups at least one of these books falls under, with book counts.
+    static func counts(_ booksGenres: [[String]]) -> [(name: String, count: Int)] {
+        groups.compactMap { g in
+            let n = booksGenres.filter { gs in gs.contains { genre($0, inGroup: g.name) } }.count
+            return n > 0 ? (name: g.name, count: n) : nil
+        }
+    }
+}

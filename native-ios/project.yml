@@ -84,6 +84,9 @@ targets:
           - CFBundleURLName: app.tbra.ios
             CFBundleURLSchemes:
               - tbra
+        # "Download" on the review share sheet saves the image to Photos
+        # (add-only access; 2026-12-05).
+        NSPhotoLibraryAddUsageDescription: tbr*a saves the review images you download to your photo library.
         UIAppFonts:
           - PlusJakartaSans.ttf
           - Outfit.ttf

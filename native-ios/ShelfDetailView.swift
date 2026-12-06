@@ -428,13 +428,15 @@ struct ShelfDetailView: View {
         for book in model.books {
             for g in book.genres { counts[g, default: 0] += 1 }
         }
-        return counts.sorted { $0.value > $1.value }.map(\.key)
+        let groups = GenreGroups.counts(model.books.map(\.genres)).map(\.name)
+        return groups + counts.filter { !groups.contains($0.key) }
+            .sorted { $0.value > $1.value }.map(\.key)
     }
 
     // Filters + sort, ported from shelf-view-client.tsx.
     private var displayBooks: [ShelfBook] {
         var books = model.books
-        if let g = genreFilter { books = books.filter { $0.genres.contains(g) } }
+        if let g = genreFilter { books = books.filter { GenreGroups.matches($0.genres, filter: g) } }
         if ownershipFilter == "owned" { books = books.filter { !$0.ownedFormats.isEmpty } }
         else if ownershipFilter == "unowned" { books = books.filter { $0.ownedFormats.isEmpty } }
         switch sort {

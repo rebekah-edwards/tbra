@@ -85,6 +85,15 @@ struct AppShell: View {
     /// TBRA_DEBUG_ROUTE=screen:topshelf | screen:findreaders | screen:follows:<username>
     @State private var debugScreen: String?
     @State private var debugCoverPickerId: String?
+    @State private var debugShareBookId: String?   // TBRA_DEBUG_ROUTE=share:<book>
+
+    @ViewBuilder private var debugSheetContent: some View {
+        if let id = debugShareBookId {
+            ReviewShareSheet(bookId: id)
+        } else {
+            CoverPickerSheet(bookId: debugCoverPickerId ?? "", bookTitle: "Debug Book")
+        }
+    }
     @State private var menuDebugOpen = false
     @State private var settingsDebugOpen = false
     @State private var adminUsersDebugOpen = false
@@ -473,10 +482,10 @@ struct AppShell: View {
             .environment(\.showsShellChrome, false)
         }
         .sheet(isPresented: Binding(
-            get: { debugCoverPickerId != nil },
-            set: { if !$0 { debugCoverPickerId = nil } }
+            get: { debugCoverPickerId != nil || debugShareBookId != nil },
+            set: { if !$0 { debugCoverPickerId = nil; debugShareBookId = nil } }
         )) {
-            CoverPickerSheet(bookId: debugCoverPickerId ?? "", bookTitle: "Debug Book")
+            debugSheetContent
         }
         #endif
         #if DEBUG && targetEnvironment(simulator)
@@ -513,6 +522,8 @@ struct AppShell: View {
                 debugScreen = String(route.dropFirst("screen:".count))
             case let route? where route.hasPrefix("coverpicker:"):
                 debugCoverPickerId = String(route.dropFirst("coverpicker:".count))
+            case let route? where route.hasPrefix("share:"):
+                debugShareBookId = String(route.dropFirst("share:".count))
             default: break
             }
         }

@@ -1,4 +1,5 @@
 import SwiftUI
+import Photos
 
 // The 5-step review wizard — recreates review-wizard.tsx + steps/*:
 //  1 Overall rating (quarter-step stars, DNF toggle + how-far slider)
@@ -900,16 +901,34 @@ struct ReviewWizardView: View {
 
 
 // ── Share your review (web components/review/review-share-sheet.tsx) ──
-// The reader's own review as a 1080×1920 story card (/api/share/review),
-// offered right after they post it — share to stories, messages, or save.
+// The reader's own review as shareable images (/api/share/review?style=…),
+// offered right after they post it. Swipe between designs; Download saves the
+// one on screen to Photos, Share hands it to the share sheet (Rebekah,
+// 2026-12-05: "I can't just save the image… provide multiple options").
 struct ReviewShareSheet: View {
     @Environment(\.dismiss) private var dismiss
     let bookId: String
-    @State private var image: UIImage?
-    @State private var failed = false
+
+    /// Order = carousel order. Ratio is width / height.
+    private static let styles: [(key: String, label: String, ratio: CGFloat)] = [
+        ("cover", "Cover", 4 / 5),
+        ("backdrop", "Backdrop", 4 / 5),
+        ("type", "Minimal", 4 / 5),
+        ("review", "Full review", 4 / 5),
+        ("story", "Story", 9 / 16),
+    ]
+
+    @State private var images: [String: UIImage] = [:]
+    @State private var failed: Set<String> = []
+    @State private var selection = "cover"
+    @State private var saveState: SaveState = .idle
+
+    private enum SaveState: Equatable { case idle, saving, saved, denied, failed }
+
+    private var current: UIImage? { images[selection] }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             VStack(spacing: 4) {
                 Text("REVIEW POSTED")
                     .font(Theme.body(11, .semibold)).tracking(1.1)
@@ -920,36 +939,64 @@ struct ReviewShareSheet: View {
             }
             .padding(.top, 22)
 
-            Group {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .aspectRatio(9 / 16, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 18))
-                        .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
-                } else if failed {
-                    Text("Couldn't make the image right now.")
-                        .font(Theme.body(14))
-                        .foregroundStyle(Theme.muted)
-                        .frame(maxHeight: .infinity)
-                } else {
-                    ProgressView().tint(Theme.accent).frame(maxHeight: .infinity)
+            TabView(selection: $selection) {
+                ForEach(Self.styles, id: \.key) { style in
+                    page(style)
+                        .tag(style.key)
+                        .padding(.horizontal, 36)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, 36)
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(maxHeight: .infinity)
+            .onChange(of: selection) { _, _ in saveState = .idle }
+
+            // Style chips double as the page indicator.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Self.styles, id: \.key) { style in
+                        Button { withAnimation { selection = style.key } } label: {
+                            Text(style.label)
+                                .font(Theme.body(12, .semibold))
+                                .foregroundStyle(selection == style.key ? Color.black : Theme.foreground)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(selection == style.key ? Theme.accent : Theme.surfaceAlt.opacity(0.7), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+
+            if let note = saveNote {
+                Text(note)
+                    .font(Theme.body(12))
+                    .foregroundStyle(Theme.muted)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
 
             HStack(spacing: 10) {
-                if let image {
+                Button { save() } label: {
+                    Label(saveState == .saved ? "Saved" : "Download",
+                          systemImage: saveState == .saved ? "checkmark" : "arrow.down.to.line")
+                }
+                .buttonStyle(AccentButtonStyle())
+                .disabled(current == nil || saveState == .saving)
+
+                if let image = current {
                     ShareLink(item: Image(uiImage: image), preview: SharePreview("My tbr*a review", image: Image(uiImage: image))) {
                         Label("Share", systemImage: "square.and.arrow.up")
+                            .font(Theme.body(15, .semibold))
+                            .foregroundStyle(Theme.foreground)
+                            .padding(.horizontal, 18).padding(.vertical, 12)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().stroke(Theme.foreground.opacity(0.14), lineWidth: 1))
                     }
-                    .buttonStyle(AccentButtonStyle())
                 }
                 Button("Done") { dismiss() }
                     .font(Theme.body(15, .semibold))
                     .foregroundStyle(Theme.foreground)
-                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .padding(.horizontal, 18).padding(.vertical, 12)
                     .background(.ultraThinMaterial, in: Capsule())
                     .overlay(Capsule().stroke(Theme.foreground.opacity(0.14), lineWidth: 1))
             }
@@ -957,11 +1004,64 @@ struct ReviewShareSheet: View {
             .padding(.horizontal, 20)
         }
         .task {
-            do {
-                let data = try await APIClient.shared.rawGet("/api/share/review", query: [URLQueryItem(name: "book", value: bookId)])
-                if let ui = UIImage(data: data) { image = ui } else { failed = true }
-            } catch {
-                failed = true
+            // Render every design at once so swiping never waits.
+            await withTaskGroup(of: (String, UIImage?).self) { group in
+                for style in Self.styles {
+                    group.addTask {
+                        let data = try? await APIClient.shared.rawGet("/api/share/review", query: [
+                            URLQueryItem(name: "book", value: bookId),
+                            URLQueryItem(name: "style", value: style.key),
+                        ])
+                        return (style.key, data.flatMap { UIImage(data: $0) })
+                    }
+                }
+                for await (key, image) in group {
+                    if let image { images[key] = image } else { failed.insert(key) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func page(_ style: (key: String, label: String, ratio: CGFloat)) -> some View {
+        Group {
+            if let image = images[style.key] {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(style.ratio, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                    .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+            } else if failed.contains(style.key) {
+                Text("Couldn't make this one right now.")
+                    .font(Theme.body(14))
+                    .foregroundStyle(Theme.muted)
+            } else {
+                ProgressView().tint(Theme.accent)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var saveNote: String? {
+        switch saveState {
+        case .saved: return "Saved to your photos."
+        case .denied: return "tbr*a can't add to your photos. Allow it in Settings › tbr*a › Photos."
+        case .failed: return "Couldn't save the image. Try again."
+        default: return nil
+        }
+    }
+
+    private func save() {
+        guard let image = current else { return }
+        saveState = .saving
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                Task { @MainActor in saveState = .denied }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            }) { ok, _ in
+                Task { @MainActor in saveState = ok ? .saved : .failed }
             }
         }
     }

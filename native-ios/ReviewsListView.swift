@@ -155,10 +155,25 @@ struct ReviewsListView: View {
         }
     }
 
+    /// Wraps the reviewer header in a link to their profile, unless the
+    /// review is anonymous or has no username.
+    @ViewBuilder private func reviewerLink<Label: View>(_ review: BookReviewEntry,
+                                                       @ViewBuilder label: () -> Label) -> some View {
+        if !review.isAnonymous, let username = review.username, !username.isEmpty {
+            NavigationLink(value: UserRoute(username: username)) { label() }
+                .buttonStyle(.plain)
+        } else {
+            label()
+        }
+    }
+
     private func reviewCard(_ review: BookReviewEntry) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Reviewer header
+            // Reviewer header — avatar + name open the reviewer's profile
+            // (2026-12-05; they were plain text).
             HStack(spacing: 10) {
+                reviewerLink(review) {
+                HStack(spacing: 10) {
                 Group {
                     if review.isAnonymous {
                         ZStack {
@@ -188,6 +203,8 @@ struct ReviewsListView: View {
                     Text(DateFmt.display(review.createdAt, precision: nil))
                         .font(Theme.body(11))
                         .foregroundStyle(Theme.muted)
+                }
+                }
                 }
                 Spacer()
                 if review.didNotFinish {

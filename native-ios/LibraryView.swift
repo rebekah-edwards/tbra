@@ -804,10 +804,16 @@ struct LibraryView: View {
 
     private var availableGenres: [(name: String, count: Int)] {
         var counts: [String: Int] = [:]
-        for book in Self.filter(model.books, group: group, subFilter: subFilter) {
+        let base = Self.filter(model.books, group: group, subFilter: subFilter)
+        for book in base {
             for g in book.genres { counts[g, default: 0] += 1 }
         }
-        return counts.map { (name: $0.key, count: $0.value) }
+        // Umbrella groups ("Military") lead so the 20-pill cap never hides
+        // them; a plain genre with the same name folds into its group.
+        let groups = GenreGroups.counts(base.map(\.genres))
+        let groupNames = Set(groups.map(\.name))
+        return groups + counts.filter { !groupNames.contains($0.key) }
+            .map { (name: $0.key, count: $0.value) }
             .sorted { $0.count > $1.count || ($0.count == $1.count && $0.name < $1.name) }
     }
 
@@ -890,7 +896,7 @@ struct LibraryView: View {
         if showAdvanced {
             if let yr = yearFilter { books = books.filter { $0.completionYear == yr } }
             if let g = genreFilter {
-                books = books.filter { $0.genres.contains { $0.caseInsensitiveCompare(g) == .orderedSame } }
+                books = books.filter { GenreGroups.matches($0.genres, filter: g) }
             }
             if minRating > 0 { books = books.filter { ($0.userRating ?? 0) >= Double(minRating) } }
             if fictionFilter == "fiction" { books = books.filter { $0.isFiction == true } }

@@ -1032,8 +1032,9 @@ private struct TrackProgressSheet: View {
                             Text("Share this note with friends")
                                 .font(Theme.body(14, .medium))
                                 .foregroundStyle(Theme.foreground)
+                            // Spoiler reminder rides in the same caption, no box (2026-12-05).
                             Text(shareNote
-                                 ? "Friends will see it in their feed, on this book and on your profile."
+                                 ? "Friends will see it in their feed, on this book and on your profile. Please make sure this note doesn't include spoilers for anyone who hasn't read the book yet."
                                  : "Only you can see your note. Your progress still shows to friends.")
                                 .font(Theme.body(11))
                                 .foregroundStyle(Theme.muted)

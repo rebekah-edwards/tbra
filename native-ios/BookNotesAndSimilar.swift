@@ -81,6 +81,9 @@ private struct BookNoteCard: View {
     ]
 
     private var isPrivate: Bool { note.isPrivate != false }
+    /// Set when the reader flips this note from private to shared, so the
+    /// spoiler reminder shows right then rather than on every shared note.
+    @State private var justShared = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -92,6 +95,7 @@ private struct BookNoteCard: View {
                 Spacer()
                 Button {
                     busy = true
+                    justShared = isPrivate
                     Task {
                         struct Ok: Codable { let ok: Bool; let isPrivate: Bool }
                         let _: Ok? = try? await APIClient.shared.request("/api/v1/reading-notes/\(note.id)", method: "PATCH")
@@ -120,6 +124,12 @@ private struct BookNoteCard: View {
             Text(note.noteText)
                 .font(Theme.body(15))
                 .foregroundStyle(Theme.foreground.opacity(0.9))
+            if justShared && !isPrivate {
+                Text("Please make sure this note doesn't include spoilers for anyone who hasn't read the book yet.")
+                    .font(Theme.body(12))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(14)
         .opacity(busy ? 0.6 : 1)

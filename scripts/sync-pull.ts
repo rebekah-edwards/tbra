@@ -272,6 +272,17 @@ const DELTA_TABLES: Record<string, string> = {
     }
 
     const localPkSet = pkSetLocal(table, pkCols);
+    // Rows the user deleted LOCALLY (the Debug app) since the last
+    // user-activity sync: their key is in that sync's both-sides baseline but
+    // gone from local. Don't pull them back — sync-user-activity.ts deletes
+    // them on live next run. (2026-12-05, deleted Scythe note came back.)
+    let deletedLocally = new Set<string>();
+    try {
+      deletedLocally = new Set(
+        (local.prepare('SELECT pk FROM sync_seen_keys WHERE table_name = ?').all(table) as any[])
+          .map((r) => String(r.pk))
+          .filter((k) => !localPkSet.has(k)));
+    } catch { /* no baseline table yet */ }
 
     const insertSql = `INSERT INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`;
     const insertStmt = local.prepare(insertSql);
@@ -300,7 +311,7 @@ const DELTA_TABLES: Record<string, string> = {
       for (const row of rows) {
         const pkKey = pkCols.map((c) => String(row[c])).join('\x1f');
 
-        if (!localPkSet.has(pkKey)) {
+        if (!localPkSet.has(pkKey) && !deletedLocally.has(pkKey)) {
           try {
             insertStmt.run(...cols.map((c) => row[c]));
             inserted++;

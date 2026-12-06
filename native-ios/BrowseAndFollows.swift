@@ -164,7 +164,7 @@ struct BrowseView: View {
     ]
     private let genres = ["Fantasy", "Sci-Fi", "Romance", "Thriller", "Mystery", "Horror",
         "Historical Fiction", "Literary Fiction", "Contemporary Romance", "Dark Fantasy",
-        "Epic Fantasy", "Romantasy", "Grimdark", "LitRPG", "Dystopian", "Adventure",
+        "Epic Fantasy", "Romantasy", "Grimdark", "Military", "LitRPG", "Dystopian", "Adventure",
         "Crime", "Biography", "Self-Help", "Humor", "Coming of Age", "Anthology"]
     @State private var filtersOpen = false
     private let columns = AdaptiveGrid.covers(spacing: 14)
