@@ -9,6 +9,7 @@ import {
 } from "@/db/schema";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { recordAccountDeletion } from "@/lib/account/deletion-audit";
+import { revokeAppleAuthorization } from "@/lib/apple-revoke";
 
 // Bearer twin of the web Danger Zone actions (src/lib/actions/account.ts) —
 // SAME type-to-confirm phrases, re-checked server-side (case-insensitive),
@@ -42,7 +43,7 @@ async function deleteAllUserData(userId: string) {
   await db.delete(userBookState).where(eq(userBookState.userId, userId));
 }
 
-/** POST /api/v1/settings/danger — { action, confirm } */
+/** POST /api/v1/settings/danger — { action, confirm, appleAuthorizationCode? } */
 export async function POST(req: Request) {
   const user = await getApiUser(req);
   if (!user) return jsonError("Unauthorized.", 401);
@@ -64,10 +65,19 @@ export async function POST(req: Request) {
     case "delete-account": {
       // Audit BEFORE the cascade — the row has to outlive the user record.
       const record = await db
-        .select({ email: users.email, username: users.username, createdAt: users.createdAt })
+        .select({ email: users.email, username: users.username, createdAt: users.createdAt, appleSub: users.appleSub })
         .from(users)
         .where(eq(users.id, user.userId))
         .get();
+
+      // Sign in with Apple readers: revoke tbr*a's Apple authorization
+      // (guideline 5.1.1(v)). The app sends a fresh authorizationCode from a
+      // Sign in with Apple prompt shown just before this call. Best-effort:
+      // a failure is logged and the deletion still goes ahead.
+      if (record?.appleSub && typeof body.appleAuthorizationCode === "string" && body.appleAuthorizationCode) {
+        const result = await revokeAppleAuthorization(body.appleAuthorizationCode);
+        if (result !== "revoked") console.warn(`[delete-account] Apple revoke ${result} for ${user.userId}`);
+      }
       await recordAccountDeletion({
         userId: user.userId,
         email: record?.email ?? null,

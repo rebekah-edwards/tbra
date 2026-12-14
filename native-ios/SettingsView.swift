@@ -1,4 +1,5 @@
 import SwiftUI
+import AuthenticationServices
 
 // Settings — full web /settings parity (rebuilt 2026-07-16 to match the
 // user's screenshots): Reading Preferences card with four collapsible
@@ -131,6 +132,9 @@ final class SettingsModel {
     var location = ""
     var locationVisibility = "public"
     var email = ""
+    /// Signed in with Apple: deleting the account first asks Apple to
+    /// confirm, so the server can revoke the Apple authorization.
+    var appleLinked = false
     var loaded = false
 
     struct Res: Codable {
@@ -144,6 +148,7 @@ final class SettingsModel {
         let location: String?
         let locationVisibility: String?
         let email: String?
+        let appleLinked: Bool?
     }
 
     func load() async {
@@ -157,6 +162,7 @@ final class SettingsModel {
             location = res.location ?? ""
             locationVisibility = res.locationVisibility ?? "public"
             email = res.email ?? ""
+            appleLinked = res.appleLinked ?? false
             loaded = true
         }
     }
@@ -379,7 +385,7 @@ struct SettingsView: View {
                 .presentationBackground(Theme.bg)
         }
         .sheet(item: $dangerAction) { action in
-            DangerConfirmSheet(action: action) { succeeded in
+            DangerConfirmSheet(action: action, appleLinked: model.appleLinked) { succeeded in
                 dangerAction = nil
                 guard succeeded else { return }
                 if action.key == "delete-account" {
@@ -1279,6 +1285,7 @@ struct DangerAction: Identifiable {
 
 struct DangerConfirmSheet: View {
     let action: DangerAction
+    var appleLinked = false
     let onDone: (Bool) -> Void
     @State private var input = ""
     @State private var busy = false
@@ -1342,14 +1349,83 @@ struct DangerConfirmSheet: View {
         Task {
             defer { busy = false }
             struct Ok: Codable { let ok: Bool }
+            var body: [String: String] = ["action": action.key, "confirm": input]
+            // Sign in with Apple readers confirm with Apple once more; the
+            // fresh code lets the server revoke tbr*a's Apple authorization
+            // (App Review 5.1.1(v)). Cancelling stops the deletion; any other
+            // Apple failure still lets the deletion go ahead.
+            if action.key == "delete-account" && appleLinked {
+                switch await AppleReauth.authorizationCode() {
+                case .code(let code): body["appleAuthorizationCode"] = code
+                case .canceled:
+                    self.error = "Confirm with Apple to finish deleting your account."
+                    return
+                case .failed: break
+                }
+            }
             do {
                 let _: Ok = try await APIClient.shared.request(
                     "/api/v1/settings/danger", method: "POST",
-                    body: ["action": action.key, "confirm": input])
+                    body: body)
                 onDone(true)
             } catch {
                 self.error = (error as? APIError)?.errorDescription ?? "Something went wrong."
             }
+        }
+    }
+}
+
+/// One-off Sign in with Apple prompt used only to get a fresh
+/// authorizationCode before account deletion.
+@MainActor
+final class AppleReauth: NSObject, ASAuthorizationControllerDelegate,
+                         ASAuthorizationControllerPresentationContextProviding {
+    enum Outcome { case code(String), canceled, failed }
+
+    private var continuation: CheckedContinuation<Outcome, Never>?
+    private static var active: AppleReauth?
+
+    static func authorizationCode() async -> Outcome {
+        let helper = AppleReauth()
+        active = helper
+        defer { active = nil }
+        return await withCheckedContinuation { cont in
+            helper.continuation = cont
+            let request = ASAuthorizationAppleIDProvider().createRequest()
+            request.requestedScopes = []
+            let controller = ASAuthorizationController(authorizationRequests: [request])
+            controller.delegate = helper
+            controller.presentationContextProvider = helper
+            controller.performRequests()
+        }
+    }
+
+    private func finish(_ outcome: Outcome) {
+        continuation?.resume(returning: outcome)
+        continuation = nil
+    }
+
+    nonisolated func authorizationController(controller: ASAuthorizationController,
+                                             didCompleteWithAuthorization authorization: ASAuthorization) {
+        let code = (authorization.credential as? ASAuthorizationAppleIDCredential)?
+            .authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
+        MainActor.assumeIsolated {
+            finish(code.map { .code($0) } ?? .failed)
+        }
+    }
+
+    nonisolated func authorizationController(controller: ASAuthorizationController,
+                                             didCompleteWithError error: Error) {
+        let canceled = (error as? ASAuthorizationError)?.code == .canceled
+        MainActor.assumeIsolated {
+            finish(canceled ? .canceled : .failed)
+        }
+    }
+
+    nonisolated func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        MainActor.assumeIsolated {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            return scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? ASPresentationAnchor()
         }
     }
 }

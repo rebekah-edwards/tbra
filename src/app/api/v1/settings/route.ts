@@ -52,7 +52,7 @@ export async function GET(req: Request) {
       .all(),
     db.select({ genreName: userGenrePreferences.genreName, preference: userGenrePreferences.preference })
       .from(userGenrePreferences).where(eq(userGenrePreferences.userId, user.userId)).all(),
-    db.select({ email: users.email, location: users.location, locationVisibility: users.locationVisibility })
+    db.select({ email: users.email, location: users.location, locationVisibility: users.locationVisibility, appleSub: users.appleSub })
       .from(users).where(eq(users.id, user.userId)).get(),
     // Raw row: getUserReadingPreferences doesn't expose textSize and returns
     // pacePreference unparsed — normalize everything here for the app.
@@ -101,6 +101,9 @@ export async function GET(req: Request) {
     location: userRow?.location ?? "",
     locationVisibility: userRow?.locationVisibility ?? "public",
     email: userRow?.email ?? "",
+    // Signed in with Apple: the app asks Apple to confirm before deleting the
+    // account so the server can revoke the Apple authorization.
+    appleLinked: !!userRow?.appleSub,
   });
 }
 
