@@ -302,6 +302,11 @@ struct SettingsView: View {
 
                 if model.loaded {
                     profileSection.padding(16).glassCard().duoColumn(.left)
+                    // Account (with Delete Account) sits near the top, not
+                    // only in the Danger Zone at the very bottom: App Review
+                    // rejected 1.0 under 5.1.1(v) on 2026-12-14 because the
+                    // reviewer could not find account deletion.
+                    accountCard.duoColumn(.left)
                     // 1pt scroll marker for the tour (see BookDetailView note:
                     // tall sections scroll unpredictably with proportional
                     // anchors; a tiny target lands exactly where asked).
@@ -319,7 +324,6 @@ struct SettingsView: View {
                     BlockedReadersSection(openSection: $openSection)
                     passwordSection.padding(16).glassCard()
                     whatsNewRow
-                    accountCard
                     dangerZone
                 } else {
                     ProgressView().tint(Theme.accent)
@@ -1189,6 +1193,28 @@ struct SettingsView: View {
                 .font(Theme.body(13))
                 .tint(Theme.neonBlue)
                 .padding(.top, 4)
+            Divider().background(Theme.foreground.opacity(0.1)).padding(.vertical, 8)
+            Button {
+                dangerAction = DangerAction.all.first { $0.key == "delete-account" }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "person.crop.circle.badge.xmark")
+                        .font(.system(size: 16, weight: .medium))
+                    Text("Delete Account")
+                        .font(Theme.body(15, .semibold))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(Theme.destructive)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Permanently deletes your account and all your data")
+            Text("Permanently deletes your account and everything in it. You'll confirm on the next screen.")
+                .font(Theme.body(12))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
