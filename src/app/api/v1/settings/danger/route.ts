@@ -115,6 +115,20 @@ export async function POST(req: Request) {
       await db.run(sql`DELETE FROM reported_issues WHERE user_id = ${uid}`);
       await db.run(sql`DELETE FROM auth_refresh_tokens WHERE user_id = ${uid}`);
       await db.run(sql`DELETE FROM password_reset_tokens WHERE user_id = ${uid}`);
+      // Tables added after 2026-08 that also reference users (feed reactions,
+      // Wrapped, push, custom goals, audio/page overrides, author tools).
+      // Missing these made deletion 500 on a FK error for any account that had
+      // a row in one of them — e.g. a new iOS 1.1 account that registered for
+      // push or opened Wrapped (found 2026-12-14 during App Review re-record).
+      await db.run(sql`DELETE FROM feed_reactions WHERE user_id = ${uid} OR target_user_id = ${uid}`);
+      await db.run(sql`DELETE FROM wrapped_views WHERE user_id = ${uid}`);
+      await db.run(sql`DELETE FROM push_devices WHERE user_id = ${uid}`);
+      await db.run(sql`DELETE FROM notification_sends WHERE user_id = ${uid}`);
+      await db.run(sql`DELETE FROM custom_goals WHERE user_id = ${uid}`);
+      await db.run(sql`DELETE FROM user_audio_lengths WHERE user_id = ${uid}`);
+      await db.run(sql`DELETE FROM user_page_counts WHERE user_id = ${uid}`);
+      await db.run(sql`DELETE FROM author_claims WHERE user_id = ${uid}`);
+      await db.run(sql`DELETE FROM author_edits WHERE user_id = ${uid}`);
       await db.run(sql`UPDATE users SET referred_by_user_id = NULL WHERE referred_by_user_id = ${uid}`);
       await db.delete(users).where(eq(users.id, uid));
       return jsonOk({ signedOut: true });
