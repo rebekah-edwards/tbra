@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { verifySessionToken, setSessionCookie } from "@/lib/auth";
+import { decodeJwt } from "jose";
+import { verifySessionToken, setSessionCookie, createSession } from "@/lib/auth";
 
 /**
  * GET /api/v1/auth/web-session?token=<jwt>&next=<relative path>
@@ -28,7 +29,12 @@ export async function GET(req: Request) {
   // Relative-path-only redirect target ("/x" but not "//host/x").
   const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/";
 
-  await setSessionCookie(token);
+  // Mint a normal-length web session. The incoming token is the app's
+  // 1-hour access JWT; putting it in the 60-day cookie signed the webview out
+  // after an hour, and the middleware can't renew an expired JWT.
+  const verified = decodeJwt(token).verified !== false;
+  const webToken = await createSession(user.userId, user.email, verified);
+  await setSessionCookie(webToken);
   // Redirect to the host THE CLIENT called, not url.origin — behind the dev
   // proxy url.origin is always localhost:3000, which sent the phone's
   // webview (reaching us via the Tailscale IP) to its own localhost: an

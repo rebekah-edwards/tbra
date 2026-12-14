@@ -43,9 +43,19 @@ export async function issueRefreshToken(userId: string): Promise<string> {
 }
 
 /**
+ * A refresh token presented again within this many ms of being rotated is
+ * still honoured. Covers the app sending the same token twice (parallel
+ * requests, or a response lost to a flaky network after the server had
+ * already rotated): without it the second call 401'd and the app signed the
+ * reader out (2026-12-14). A stolen token is still dead after this window.
+ */
+export const REFRESH_REUSE_GRACE_MS = 120_000;
+
+/**
  * Validate a presented refresh token and rotate it: the old token is revoked
  * and a new one issued. Returns { userId, refreshToken } on success, or null if
- * the token is unknown, already revoked, or expired.
+ * the token is unknown, expired, or was revoked more than
+ * REFRESH_REUSE_GRACE_MS ago (or by logout).
  */
 export async function rotateRefreshToken(
   raw: string,
@@ -57,14 +67,25 @@ export async function rotateRefreshToken(
     .get();
 
   if (!row) return null;
-  if (row.revokedAt) return null;
   if (new Date(row.expiresAt).getTime() < Date.now()) return null;
 
-  const now = new Date().toISOString();
-  await db
-    .update(authRefreshTokens)
-    .set({ revokedAt: now, lastUsedAt: now })
-    .where(eq(authRefreshTokens.id, row.id));
+  if (!row.revokedAt) {
+    // Atomic revoke: only the first concurrent caller flips revoked_at.
+    const now = new Date().toISOString();
+    await db
+      .update(authRefreshTokens)
+      .set({ revokedAt: now, lastUsedAt: now })
+      .where(and(eq(authRefreshTokens.id, row.id), isNull(authRefreshTokens.revokedAt)));
+    // Whether this caller won or lost that race, the token was valid a
+    // moment ago, so it gets a fresh token either way (the grace below).
+  } else {
+    // Already revoked. Honour it only inside the reuse window, and only if
+    // it was revoked by rotation (lastUsedAt set at the same time), not by
+    // logout, which leaves lastUsedAt untouched.
+    const revokedMs = new Date(row.revokedAt).getTime();
+    const rotated = row.lastUsedAt != null && row.lastUsedAt === row.revokedAt;
+    if (!rotated || Date.now() - revokedMs > REFRESH_REUSE_GRACE_MS) return null;
+  }
 
   const refreshToken = await issueRefreshToken(row.userId);
   return { userId: row.userId, refreshToken };

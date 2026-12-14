@@ -525,14 +525,15 @@ actor APIClient {
         var url = Self.baseURL.appending(path: path)
         if !query.isEmpty { url.append(queryItems: query) }
         var req = URLRequest(url: url)
-        if let token = Keychain.accessToken {
+        let sentToken = Keychain.accessToken
+        if let token = sentToken {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         let (data, response): (Data, URLResponse)
         do { (data, response) = try await session.data(for: req) } catch { throw APIError.transport(error) }
         guard let http = response as? HTTPURLResponse else { throw APIError.decoding }
         if http.statusCode == 401 && !isRetry {
-            try await refreshAccessToken()
+            try await refreshAccessToken(staleAccessToken: sentToken)
             return try await rawGet(path, query: query, isRetry: true)
         }
         guard (200..<300).contains(http.statusCode) else {
@@ -562,7 +563,8 @@ actor APIClient {
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
             req.httpBody = bodyData
         }
-        if authed, let token = Keychain.accessToken {
+        let sentToken = authed ? Keychain.accessToken : nil
+        if let token = sentToken {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 
@@ -576,7 +578,7 @@ actor APIClient {
 
         if http.statusCode == 401 && authed && !isRetry {
             // Access token expired — rotate once and retry.
-            try await refreshAccessToken()
+            try await refreshAccessToken(staleAccessToken: sentToken)
             return try await send(path, method: method, query: query, body: body, bodyData: bodyData, authed: authed, isRetry: true, base: base)
         }
 
@@ -593,7 +595,34 @@ actor APIClient {
         }
     }
 
-    private func refreshAccessToken() async throws {
+    /// The one refresh in flight, shared by every request that hit a 401.
+    /// Actors are reentrant across `await`, so without this several parallel
+    /// 401s each rotated the SAME refresh token: the server accepted the first
+    /// and 401'd the rest, and the losers then wiped the Keychain, including
+    /// the fresh pair the winner had just saved. That, plus clearing on any
+    /// network error, was the daily "logged out" bug (2026-12-14).
+    private var refreshTask: Task<Void, Error>?
+
+    /// Get a new access token after a 401.
+    /// - `staleAccessToken`: the token the failed request carried. If the
+    ///   Keychain already holds a different one, another request refreshed
+    ///   in the meantime and the caller can simply retry.
+    /// - Clears the session ONLY when the refresh endpoint itself answers 401
+    ///   for the token we sent. Timeouts, offline and 5xx rethrow and keep the
+    ///   tokens: a network hiccup must never log a reader out.
+    private func refreshAccessToken(staleAccessToken: String?) async throws {
+        if let current = Keychain.accessToken, current != staleAccessToken { return }
+        if let running = refreshTask {
+            try await running.value
+            return
+        }
+        let task = Task<Void, Error> { try await self.performRefresh() }
+        refreshTask = task
+        defer { refreshTask = nil }
+        try await task.value
+    }
+
+    private func performRefresh() async throws {
         guard let refresh = Keychain.refreshToken else { throw APIError.unauthorized }
         do {
             let res: RefreshResponse = try await send(
@@ -602,8 +631,10 @@ actor APIClient {
             )
             Keychain.accessToken = res.token
             Keychain.refreshToken = res.refreshToken
-        } catch {
-            Keychain.clear()
+        } catch APIError.unauthorized {
+            // The server rejected this refresh token. Clear only if nothing
+            // newer has been saved since we read it.
+            if Keychain.refreshToken == refresh { Keychain.clear() }
             throw APIError.unauthorized
         }
     }
