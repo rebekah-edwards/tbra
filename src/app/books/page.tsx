@@ -13,7 +13,12 @@ export const metadata: Metadata = {
   alternates: { canonical: "https://thebasedreader.app/books" },
 };
 
-export const revalidate = 3600;
+// Rendered per request, not at build time. Prerendering ran the letter-count
+// query against the production database during `next build`, and on
+// 2026-12-14 it passed Next's 60 s page limit three times and failed the
+// production build. cachedLetterCounts (unstable_cache) still keeps the counts
+// for an hour, so this is one query per hour, not one per visit.
+export const dynamic = "force-dynamic";
 
 export default async function BooksIndexPage() {
   let counts: Record<string, number> = {};
