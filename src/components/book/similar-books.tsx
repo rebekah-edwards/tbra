@@ -12,6 +12,8 @@ import { getSimilarBooks } from "@/lib/queries/recommendations";
  * it inside <Suspense fallback={<SimilarBooksSkeleton />}> — it streams into
  * the same HTML response without holding up the rest of the page.
  */
+const SIMILAR_BOOKS_TIMEOUT_MS = 8_000;
+
 export function SimilarBooksSkeleton() {
   return (
     <section className="mt-8">
@@ -33,7 +35,13 @@ export function SimilarBooksSkeleton() {
 export async function SimilarBooks({ bookId, userId }: { bookId: string; userId: string | null }) {
   let books: Awaited<ReturnType<typeof getSimilarBooks>> = [];
   try {
-    books = await getSimilarBooks(bookId, userId);
+    // Never hold the page open for this row (2026-12-15): book pages used to
+    // stream their content in ~2s and then sit open until Vercel's 300s limit
+    // while this query ran. Past the limit the row is simply left out.
+    books = await Promise.race([
+      getSimilarBooks(bookId, userId),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("similar-books timeout")), SIMILAR_BOOKS_TIMEOUT_MS)),
+    ]);
   } catch {
     // Same as the old client behaviour on a failed fetch: no section.
     return null;

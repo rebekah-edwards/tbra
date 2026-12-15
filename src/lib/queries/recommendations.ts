@@ -755,10 +755,31 @@ function scoreCandidateBook(
 
 // ─── Candidate fetching ───
 
+function isAnthologyGenre(name: string): boolean {
+  return ANTHOLOGY_GENRE_NAMES.has(name.toLowerCase());
+}
+
+/**
+ * Bounds for the book page's Similar Books candidate read (2026-12-15).
+ * The unbounded genre query joined every book in the seed's genres (tens of
+ * thousands of rows for Fantasy or Romance) and on Turso, where each row
+ * visit is slow, an uncached book page spent ~90s here. Crawlers hit a
+ * different book on every request, so nearly every visit missed the cache
+ * and book pages ran into Vercel's 300s limit about 2,000 times an hour,
+ * loading the database for everyone, the iOS app included. With bounds the
+ * query reads at most `perGenreCap` rows from each of the seed's first
+ * `maxGenres` genres, so its cost no longer grows with the catalogue.
+ */
+interface CandidateBounds {
+  perGenreCap: number;
+  maxGenres: number;
+}
+
 async function fetchCandidateBooks(
   excludedIds: Set<string>,
   preferredGenreIds: string[],
-  limit: number
+  limit: number,
+  bounds?: CandidateBounds
 ): Promise<CandidateBook[]> {
   // Phase 1: SQL pulls candidates biased toward preferred genres
   // QUALITY FILTERS: require cover, prefer English (language IS NULL or 'English'),
@@ -771,7 +792,25 @@ async function fetchCandidateBooks(
   )`;
   let candidateBookIds: string[];
 
-  if (preferredGenreIds.length > 0) {
+  if (bounds && preferredGenreIds.length > 0) {
+    // Bounded path (Similar Books): per-genre capped reads, no catalogue-wide
+    // anthology subquery (the caller drops anthologies by genre name once the
+    // candidates' genres are known), no random fill.
+    const perGenre = preferredGenreIds.slice(0, bounds.maxGenres).map(
+      (id) => sql`SELECT book_id FROM (SELECT book_id FROM book_genres WHERE genre_id = ${id} LIMIT ${bounds.perGenreCap})`
+    );
+    const liteFilter = sql`${books.coverImageUrl} IS NOT NULL AND (${books.language} IS NULL OR ${books.language} = 'English') AND (${books.publicationYear} IS NULL OR ${books.publicationYear} <= ${currentYear}) AND ${books.isBoxSet} = 0`;
+    const rows = (await withCoveredIndex(() => db.all(sql`
+      SELECT bg.book_id AS bookId
+      FROM (${sql.join(perGenre, sql` UNION ALL `)}) bg
+      JOIN ${booksFrom("books")} ON bg.book_id = books.id
+      WHERE ${liteFilter}
+      GROUP BY bg.book_id
+      ORDER BY COUNT(*) DESC
+      LIMIT ${limit}
+    `))) as { bookId: string }[];
+    candidateBookIds = rows.map((r) => r.bookId).filter((id) => !excludedIds.has(id));
+  } else if (preferredGenreIds.length > 0) {
     // Get books in preferred genres first (more likely to be relevant).
     // Read through the narrow covered index (covered-books-index.ts): a big
     // genre like Fantasy joins tens of thousands of books, and visiting each
@@ -1886,9 +1925,24 @@ async function getSimilarBooksInner(
     seriesProgress = sp;
   }
 
-  // Fetch candidates biased toward seed genres
-  const candidates = await fetchCandidateBooks(excludedIds, seedGenreIds, 150);
-  const candidateIds = candidates.map((c) => c.id);
+  // Fetch candidates biased toward seed genres. Most specific genres first
+  // (subgenres have a parent), since the bounded read takes only the first few.
+  const seedGenreMeta = await db
+    .select({ id: genres.id, name: genres.name, parentGenreId: genres.parentGenreId })
+    .from(genres)
+    .where(inArray(genres.id, seedGenreIds))
+    .all();
+  const orderedSeedGenreIds = [
+    ...seedGenreMeta.filter((g) => g.parentGenreId && !isAnthologyGenre(g.name)).map((g) => g.id),
+    ...seedGenreMeta.filter((g) => !g.parentGenreId && !isAnthologyGenre(g.name)).map((g) => g.id),
+  ];
+  const rawCandidates = await fetchCandidateBooks(
+    excludedIds,
+    orderedSeedGenreIds.length > 0 ? orderedSeedGenreIds : seedGenreIds,
+    40,
+    { perGenreCap: 150, maxGenres: 6 },
+  );
+  const candidateIds = rawCandidates.map((c) => c.id);
   const contentRatingsByBook = await batchFetchContentRatings(candidateIds);
 
   // User content filters
@@ -1907,7 +1961,7 @@ async function getSimilarBooksInner(
 
   // Get genre names for building reason strings
   const allGenreIds = new Set<string>([...seedGenreIds]);
-  for (const c of candidates) {
+  for (const c of rawCandidates) {
     for (const gid of c.genreIds) allGenreIds.add(gid);
   }
   const genreNameMap = new Map<string, string>();
@@ -1919,6 +1973,11 @@ async function getSimilarBooksInner(
       .all();
     for (const r of genreRows) genreNameMap.set(r.id, r.name);
   }
+
+  // The bounded candidate read skips the SQL anthology filter; drop them here.
+  const candidates = rawCandidates.filter(
+    (c) => !c.genreIds.some((gid) => isAnthologyGenre(genreNameMap.get(gid) ?? ""))
+  );
 
   // Score by similarity to the seed book
   const scored = candidates
