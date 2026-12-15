@@ -361,9 +361,14 @@ struct WrappedStoryView: View {
     @State private var working = false
     @State private var videoURL: URL?
     @State private var dragY: CGFloat = 0
-    /// Finger down on the slide = paused (Instagram behavior).
-    @State private var holding = false
+    /// Finger down on the slide = paused (Instagram behavior). A
+    /// @GestureState resets itself even when the system cancels the touch;
+    /// the old @State flag only cleared in onEnded, which a cancelled touch
+    /// never reaches, so the story stayed "held": paused, with every later
+    /// tap read as a long press and ignored (Bekah, 2026-12-15).
+    @GestureState private var holding = false
     @State private var pressBeganAt: Date?
+    @State private var slideWidth: CGFloat = 0
 
     private static let slideSeconds = 6.0
     private let tick = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
@@ -453,25 +458,19 @@ struct WrappedStoryView: View {
             } else {
                 ProgressView().tint(.white)
             }
-            // Tap zones: left third back, the rest forward.
-            HStack(spacing: 0) {
-                Color.clear.contentShape(Rectangle()).frame(maxWidth: .infinity)
-                    .onTapGesture { tap(-1) }
-                Color.clear.contentShape(Rectangle()).frame(maxWidth: .infinity)
-                    .onTapGesture { tap(1) }
-                Color.clear.contentShape(Rectangle()).frame(maxWidth: .infinity)
-                    .onTapGesture { tap(1) }
-            }
         }
-        // Press and hold pauses; release resumes (like Instagram stories).
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { slideWidth = $0 }
+        // One gesture does it all, so nothing competes for the touch:
+        // press and hold pauses, a quick tap moves (left third back, the
+        // rest forward), and a vertical swipe is left to the dismiss drag.
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    if pressBeganAt == nil || !holding { pressBeganAt = Date() }
-                    holding = true
-                }
-                .onEnded { _ in holding = false }
+                .updating($holding) { _, state, _ in state = true }
+                .onEnded { v in tap(at: v) }
         )
+        .onChange(of: holding) { _, down in if down { pressBeganAt = Date() } }
         .animation(.easeInOut(duration: 0.25), value: currentKey)
         .padding(.top, 6)
     }
@@ -528,10 +527,13 @@ struct WrappedStoryView: View {
         }
     }
 
-    /// A tap moves; a release after holding (a pause) does not.
-    private func tap(_ delta: Int) {
-        if let t = pressBeganAt, Date().timeIntervalSince(t) > 0.35 { return }
-        go(delta)
+    /// A quick tap moves; a release after holding (a pause) or a swipe does not.
+    private func tap(at v: DragGesture.Value) {
+        defer { pressBeganAt = nil }
+        if let t = pressBeganAt, v.time.timeIntervalSince(t) > 0.35 { return }
+        guard abs(v.translation.width) < 12, abs(v.translation.height) < 12 else { return }
+        let backZone = slideWidth > 0 ? slideWidth / 3 : 120
+        go(v.location.x < backZone ? -1 : 1)
     }
 
     private func go(_ delta: Int) {
