@@ -588,11 +588,28 @@ actor APIClient {
             throw APIError.server(status: http.statusCode, message: message ?? "Request failed.")
         }
 
+        if method != "GET", Self.changesWrapped(path) {
+            Task { @MainActor in WrappedStatus.shared.markStale() }
+        }
+
         do {
             return try decoder.decode(T.self, from: data)
         } catch {
             throw APIError.decoding
         }
+    }
+
+    /// Writes that can change a Wrapped number or slide: finishing or editing a
+    /// read, moods/pace notes, ratings (5-star shelf), the reading goal, and a
+    /// reader's own page count or audiobook length. After one succeeds, the
+    /// Home and Stats Wrapped cards and the next story open fetch fresh data
+    /// instead of the copy saved at launch (2026-12-15).
+    private static let wrappedPaths = [
+        "/api/v1/reading-state", "/api/v1/reading-sessions", "/api/v1/reading-notes",
+        "/api/v1/reading-goal", "/api/v1/goals/", "/api/v1/books/",
+    ]
+    private static func changesWrapped(_ path: String) -> Bool {
+        wrappedPaths.contains { path.hasPrefix($0) }
     }
 
     /// The one refresh in flight, shared by every request that hit a 401.

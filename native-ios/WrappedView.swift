@@ -38,7 +38,12 @@ final class WrappedModel {
     }
 
     func load() async {
-        if meta == nil { meta = WrappedStatus.shared.meta }
+        // Fresh numbers if a book was finished (or anything else changed)
+        // since launch; otherwise the saved copy, so opening stays instant.
+        if meta == nil {
+            await WrappedStatus.shared.refresh()
+            meta = WrappedStatus.shared.meta
+        }
         if meta == nil { meta = await Self.fetchMeta() }
         guard let slides = meta?.slides else { return }
         // First slide first, so the story can start while the rest render.
@@ -72,14 +77,23 @@ final class WrappedStatus {
     /// Set by tbra://wrapped; Home's WrappedAutoOpen presents the story.
     var openRequested = false
 
+    /// Set after a write that can change Wrapped (see APIClient.changesWrapped).
+    /// The cards watch it and refetch, so the Home card's book count and the
+    /// story's slides follow a book marked finished without an app relaunch.
+    private(set) var stale = false
+
     var available: Bool { meta?.available == true }
 
-    /// Fetches once per launch on success. A FAILED check is retried on the
-    /// next call (Home/Stats appearing, the app returning to the foreground):
-    /// marking it checked on failure hid Wrapped for the whole session when
-    /// the first request landed while the server was restarting (2026-12-05).
+    func markStale() { stale = true }
+
+    /// Fetches once per launch on success, and again after markStale(). A
+    /// FAILED check is retried on the next call (Home/Stats appearing, the app
+    /// returning to the foreground): marking it checked on failure hid Wrapped
+    /// for the whole session when the first request landed while the server
+    /// was restarting (2026-12-05). A failed refetch keeps the old copy.
     func refresh() async {
-        if checked, meta != nil { return }
+        if checked, meta != nil, !stale { return }
+        stale = false
         if let fetched = await WrappedModel.fetchMeta() { meta = fetched }
         checked = true
     }
@@ -292,6 +306,9 @@ struct WrappedReplayCard: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             Task { await status.refresh() }
         }
+        .onChange(of: status.stale) { _, isStale in
+            if isStale { Task { await status.refresh() } }
+        }
     }
 }
 
@@ -329,6 +346,9 @@ struct WrappedEntryCard: View {
             }
         }
         .task { await status.refresh() }
+        .onChange(of: status.stale) { _, isStale in
+            if isStale { Task { await status.refresh() } }
+        }
     }
 }
 
