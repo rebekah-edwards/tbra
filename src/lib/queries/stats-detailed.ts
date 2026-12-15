@@ -2,7 +2,77 @@ import { db } from "@/db";
 import { readingSessions, books, bookGenres, genres, bookAuthors, authors, userBookRatings } from "@/db/schema";
 import { eq, and, like, sql, isNotNull } from "drizzle-orm";
 import { SPOILER_GENRE_NAMES_LOWER } from "@/lib/spoiler-genres";
-import { getYearReads, getAllTimeReads } from "@/lib/queries/year-reads";
+import { getYearReads, getAllTimeReads, type YearRead } from "@/lib/queries/year-reads";
+
+/**
+ * Year totals for pages and listening time, counted the same way as the
+ * books count and the Pages / Hours goals (custom-goals.ts):
+ *  - one entry per distinct READ (year-reads.ts), so a re-read adds its pages
+ *    and hours again, just as it adds a book;
+ *  - a book with no catalog page count uses the reader's own entry
+ *    (user_page_counts), and the reader's own audiobook length
+ *    (user_audio_lengths) wins over the catalog one — most catalog books have
+ *    no audio length, so without this a finished listen often added 0 hours.
+ * Before 2026-12-15 Stats and Wrapped read catalog values only, one row per
+ * book, so finishing a re-read or a book with a reader-entered length moved
+ * the books count but not pages or hours.
+ */
+function isAudioOnlyFormats(formats: string | null): boolean {
+  if (!formats) return false;
+  return (
+    formats.includes("audiobook") &&
+    !formats.includes("hardcover") &&
+    !formats.includes("paperback") &&
+    !formats.includes("ebook")
+  );
+}
+
+async function getReadLengths(
+  userId: string,
+  reads: YearRead[],
+): Promise<Map<string, { pages: number; minutes: number }>> {
+  const ids = [...new Set(reads.map((r) => r.bookId))];
+  const out = new Map<string, { pages: number; minutes: number }>();
+  if (ids.length === 0) return out;
+  const rows = (await db.all(sql`
+    SELECT b.id, b.pages, b.audio_length_minutes, upc.pages AS own_pages, ual.minutes AS own_minutes
+    FROM books b
+    LEFT JOIN user_page_counts upc ON upc.book_id = b.id AND upc.user_id = ${userId}
+    LEFT JOIN user_audio_lengths ual ON ual.book_id = b.id AND ual.user_id = ${userId}
+    WHERE b.id IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
+  `)) as { id: string; pages: number | null; audio_length_minutes: number | null; own_pages: number | null; own_minutes: number | null }[];
+  for (const r of rows) {
+    out.set(r.id, {
+      pages: (r.pages && r.pages > 0 ? r.pages : r.own_pages) ?? 0,
+      minutes: (r.own_minutes ?? r.audio_length_minutes) ?? 0,
+    });
+  }
+  return out;
+}
+
+/** Pages and audiobook minutes from one year's distinct reads. */
+export async function getYearReadTotals(
+  userId: string,
+  year: number,
+  reads?: YearRead[],
+): Promise<{ pages: number; minutes: number; pagesByMonth: Map<string, number> }> {
+  const list = reads ?? (await getYearReads(userId, year));
+  const lengths = await getReadLengths(userId, list);
+  let pages = 0;
+  let minutes = 0;
+  const pagesByMonth = new Map<string, number>();
+  for (const r of list) {
+    const len = lengths.get(r.bookId);
+    if (!len) continue;
+    if (!isAudioOnlyFormats(r.activeFormats)) {
+      pages += len.pages;
+      const m = r.completionDate.slice(0, 7);
+      pagesByMonth.set(m, (pagesByMonth.get(m) ?? 0) + len.pages);
+    }
+    if (r.activeFormats?.includes("audiobook")) minutes += len.minutes;
+  }
+  return { pages, minutes, pagesByMonth };
+}
 
 /**
  * Year filter helper: when year is set, filters by year AND excludes synthetic dates.
@@ -58,6 +128,16 @@ export async function getCompletedBooksByMonth(
   userId: string,
   year?: number
 ): Promise<{ month: string; count: number }[]> {
+  // A year view counts reads, like the books total, so the months add up to it
+  // and a re-read shows in the month it was finished.
+  if (year) {
+    const counts = new Map<string, number>();
+    for (const r of await getYearReads(userId, year)) {
+      const m = r.completionDate.slice(0, 7);
+      counts.set(m, (counts.get(m) ?? 0) + 1);
+    }
+    return [...counts].sort((a, b) => a[0].localeCompare(b[0])).map(([month, count]) => ({ month, count }));
+  }
   const rows = await db.all(sql`
     WITH ${deduped(userId, year)}
     SELECT substr(completion_date, 1, 7) as month, count(*) as count
@@ -239,6 +319,11 @@ export async function getPageStats(
   userId: string,
   year?: number
 ): Promise<{ totalPages: number; bookCount: number }> {
+  if (year) {
+    const reads = await getYearReads(userId, year);
+    const { pages } = await getYearReadTotals(userId, year, reads);
+    return { totalPages: pages, bookCount: reads.length };
+  }
   const rows = await db.all(sql`
     WITH ${deduped(userId, year)}
     SELECT
@@ -267,6 +352,10 @@ export async function getPagesByMonth(
   userId: string,
   year?: number
 ): Promise<{ month: string; pages: number }[]> {
+  if (year) {
+    const { pagesByMonth } = await getYearReadTotals(userId, year);
+    return [...pagesByMonth].sort((a, b) => a[0].localeCompare(b[0])).map(([month, pages]) => ({ month, pages }));
+  }
   const rows = await db.all(sql`
     WITH ${deduped(userId, year)}
     SELECT substr(ds.completion_date, 1, 7) as month,
@@ -288,6 +377,7 @@ export async function getMinutesListened(
   userId: string,
   year?: number
 ): Promise<number> {
+  if (year) return (await getYearReadTotals(userId, year)).minutes;
   const rows = await db.all(sql`
     WITH audio_sessions AS (
       SELECT book_id, MAX(completion_date) as completion_date, completion_precision

@@ -165,7 +165,7 @@ export async function getWrapped(userId: string, year = WRAPPED_YEAR): Promise<W
   const bookRows = bookIds.length
     ? await all(sql`
         SELECT b.id, b.title, b.slug, b.cover_image_url AS cover,
-               COALESCE(upc.pages, b.pages) AS pages,
+               CASE WHEN b.pages > 0 THEN b.pages ELSE upc.pages END AS pages,
                (SELECT GROUP_CONCAT(a.name, ', ') FROM book_authors ba JOIN authors a ON a.id = ba.author_id
                  WHERE ba.book_id = b.id AND ba.role = 'author') AS authors
         FROM books b
