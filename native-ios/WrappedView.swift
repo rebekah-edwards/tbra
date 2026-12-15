@@ -530,7 +530,10 @@ struct WrappedStoryView: View {
     /// A quick tap moves; a release after holding (a pause) or a swipe does not.
     private func tap(at v: DragGesture.Value) {
         defer { pressBeganAt = nil }
-        if let t = pressBeganAt, v.time.timeIntervalSince(t) > 0.35 { return }
+        // Date(), not v.time: the gesture's timestamp is on a different clock
+        // than Date(), so comparing the two read every release (even after a
+        // hold) as a quick tap and skipped a slide.
+        if let t = pressBeganAt, Date().timeIntervalSince(t) > 0.35 { return }
         guard abs(v.translation.width) < 12, abs(v.translation.height) < 12 else { return }
         let backZone = slideWidth > 0 ? slideWidth / 3 : 120
         go(v.location.x < backZone ? -1 : 1)
