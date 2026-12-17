@@ -74,6 +74,14 @@ is still the bottleneck, and only outreach builds that.
   Google treats 308 the same as 301, so nothing needed changing. Remove the old www sitemap in
   Search Console (Sitemaps → the www entry → ⋮ → Remove).
 
+### Dec 16: submit far less
+- Search Console showed 4 indexed pages and 1,164 "Crawled – currently not indexed". Google
+  had last read the book sitemaps on **June 6** and the sitemap index (Dec 5) reported 0 pages.
+- The sitemaps now list only the **500 most-read** core-set books, the authors and series with
+  3+ of them, and the static pages (the 27 A–Z letter pages dropped; `/books` stays).
+  Nothing new is noindexed: other core-set pages stay indexable and linked, just unsubmitted.
+  Knobs: `SITEMAP_BOOK_LIMIT`, `SITEMAP_MIN_BOOKS_FOR_LIST_PAGE` in `src/lib/seo/indexability.ts`.
+
 ### Ongoing
 - The `seo-request-indexing` daily task submits about 11 top pages a day through Search Console's
   "Request indexing". It needs Chrome signed in to Google and has been **stalled since Nov 29**

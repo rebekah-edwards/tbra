@@ -103,45 +103,87 @@ export async function countIndexableBooks(): Promise<number> {
   return Number(rows[0]?.n ?? 0);
 }
 
-export async function listIndexableBooks(limit: number, offset: number): Promise<SitemapEntry[]> {
+// ─── The sitemap set (2026-12-16) ───
+// The core set (~8,500 books) is what MAY be indexed; the sitemaps now offer
+// Google only the best of it. Search Console on Dec 16: 4 pages indexed,
+// 1,164 "crawled - currently not indexed", and Google had not re-read the book
+// sitemaps since June. A small list of the pages readers actually use is a
+// stronger signal than thousands of near-identical ones. Pages outside this
+// list are NOT noindexed: they stay reachable through /books and internal
+// links, they just are not submitted. Raise SITEMAP_BOOK_LIMIT once Google
+// indexes most of what is listed.
+
+/** How many book pages the sitemaps offer, most-read first. */
+export const SITEMAP_BOOK_LIMIT = 500;
+/** An author or series is submitted once this many of its books are submitted. */
+export const SITEMAP_MIN_BOOKS_FOR_LIST_PAGE = 3;
+
+interface SitemapBook { id: string; slug: string; lastmod: string | null }
+
+/** Core-set books ranked by how many readers shelved or reviewed them. */
+async function computeSitemapBooks(): Promise<SitemapBook[]> {
   const rows = await all(sql`
-    SELECT b.slug AS slug, b.updated_at AS updated_at FROM seo_index_books x
+    WITH readers AS (
+      SELECT book_id, COUNT(DISTINCT user_id) AS n FROM (
+        SELECT book_id, user_id FROM user_book_state WHERE state IS NOT NULL
+        UNION
+        SELECT book_id, user_id FROM user_book_reviews
+      ) GROUP BY book_id
+    )
+    SELECT b.id AS id, b.slug AS slug, b.updated_at AS updated_at
+    FROM seo_index_books x
     JOIN books b ON b.id = x.book_id
+    JOIN readers r ON r.book_id = x.book_id
     WHERE b.visibility = 'public' AND b.slug IS NOT NULL
-    ORDER BY b.slug LIMIT ${limit} OFFSET ${offset}
+    ORDER BY r.n DESC, b.slug
+    LIMIT ${SITEMAP_BOOK_LIMIT}
   `);
+  return rows.map((r) => ({ id: String(r.id), slug: String(r.slug), lastmod: toLastmod(r.updated_at) }));
+}
+
+/** Cached for an hour: the readers query scans shelves, and four sitemaps share it. */
+export const sitemapBooks = unstable_cache(computeSitemapBooks, ["sitemap-books-set-v1"], { revalidate: 3600 });
+
+/** Book sitemap entries, alphabetical (stable order between crawls). */
+export async function listSitemapBooks(): Promise<SitemapEntry[]> {
+  const books = await sitemapBooks();
+  return books
+    .map(({ slug, lastmod }) => ({ slug, lastmod }))
+    .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+}
+
+/** Authors or series with enough submitted books, for their own sitemaps. */
+async function listSitemapListPages(kind: "author" | "series"): Promise<SitemapEntry[]> {
+  const books = await sitemapBooks();
+  if (books.length === 0) return [];
+  const ids = books.map((b) => b.id);
+  const idList = sql.join(ids.map((id) => sql`${id}`), sql`, `);
+  const rows = kind === "author"
+    ? await all(sql`
+        SELECT a.slug AS slug, MAX(b.updated_at) AS updated_at, COUNT(DISTINCT ba.book_id) AS n
+        FROM book_authors ba
+        JOIN authors a ON a.id = ba.author_id
+        JOIN books b ON b.id = ba.book_id
+        WHERE ba.book_id IN (${idList}) AND a.slug IS NOT NULL
+        GROUP BY a.id
+        HAVING n >= ${SITEMAP_MIN_BOOKS_FOR_LIST_PAGE}
+        ORDER BY a.slug
+      `)
+    : await all(sql`
+        SELECT s.slug AS slug, MAX(b.updated_at) AS updated_at, COUNT(DISTINCT bs.book_id) AS n
+        FROM book_series bs
+        JOIN series s ON s.id = bs.series_id
+        JOIN books b ON b.id = bs.book_id
+        WHERE bs.book_id IN (${idList}) AND s.slug IS NOT NULL
+        GROUP BY s.id
+        HAVING n >= ${SITEMAP_MIN_BOOKS_FOR_LIST_PAGE}
+        ORDER BY s.slug
+      `);
   return rows.map((r) => ({ slug: String(r.slug), lastmod: toLastmod(r.updated_at) }));
 }
 
-export async function listIndexableSeries(): Promise<SitemapEntry[]> {
-  const rows = await all(sql`
-    SELECT s.slug AS slug, MAX(b.updated_at) AS updated_at, COUNT(DISTINCT bs.book_id) AS n
-    FROM series s
-    JOIN book_series bs ON bs.series_id = s.id
-    JOIN seo_index_books x ON x.book_id = bs.book_id
-    JOIN books b ON b.id = bs.book_id
-    WHERE s.slug IS NOT NULL
-    GROUP BY s.id
-    HAVING n >= ${CORE_GATE.minCoreBooksForListPage}
-    ORDER BY s.slug
-  `);
-  return rows.map((r) => ({ slug: String(r.slug), lastmod: toLastmod(r.updated_at) }));
-}
-
-export async function listIndexableAuthors(): Promise<SitemapEntry[]> {
-  const rows = await all(sql`
-    SELECT a.slug AS slug, MAX(b.updated_at) AS updated_at, COUNT(DISTINCT ba.book_id) AS n
-    FROM authors a
-    JOIN book_authors ba ON ba.author_id = a.id
-    JOIN seo_index_books x ON x.book_id = ba.book_id
-    JOIN books b ON b.id = ba.book_id
-    WHERE a.slug IS NOT NULL
-    GROUP BY a.id
-    HAVING n >= ${CORE_GATE.minCoreBooksForListPage}
-    ORDER BY a.slug
-  `);
-  return rows.map((r) => ({ slug: String(r.slug), lastmod: toLastmod(r.updated_at) }));
-}
+export const listSitemapAuthors = () => listSitemapListPages("author");
+export const listSitemapSeries = () => listSitemapListPages("series");
 
 function xmlEscape(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
@@ -208,25 +250,6 @@ export async function listIndexableBooksByLetter(letter: string, limit: number, 
     title: String(r.title),
     authors: r.authors ? String(r.authors) : null,
   }));
-}
-
-/** Newest content date per book sitemap chunk (same slug order + page size
- *  as sitemap-books/[page]), so the index can carry a truthful <lastmod>. */
-export async function bookSitemapChunkLastmods(perPage: number): Promise<(string | null)[]> {
-  const rows = await all(sql`
-    SELECT b.updated_at AS updated_at FROM seo_index_books x
-    JOIN books b ON b.id = x.book_id
-    WHERE b.visibility = 'public' AND b.slug IS NOT NULL
-    ORDER BY b.slug
-  `);
-  const out: (string | null)[] = [];
-  rows.forEach((r, i) => {
-    const chunk = Math.floor(i / perPage);
-    const d = toLastmod(r.updated_at);
-    if (d && (!out[chunk] || d > out[chunk]!)) out[chunk] = d;
-    else if (out[chunk] === undefined) out[chunk] = null;
-  });
-  return out;
 }
 
 /** Newest lastmod in a list of entries (for the authors/series sitemaps). */

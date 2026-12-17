@@ -16,9 +16,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: BASE_URL },
     { url: `${BASE_URL}/discover` },
     { url: `${BASE_URL}/browse` },
-    // A–Z book directory: the crawl path into every indexable book page.
+    // A–Z book directory: the crawl path into every indexable book page. The
+    // 27 letter pages are link lists, not content, so only the hub is
+    // submitted (2026-12-16); Google still reaches the letters through it.
     { url: `${BASE_URL}/books` },
-    ...["0-9", ..."abcdefghijklmnopqrstuvwxyz".split("")].map((l) => ({ url: `${BASE_URL}/books/${l}` })),
     { url: `${BASE_URL}/methodology` },
     { url: `${BASE_URL}/contact` },
   ];
