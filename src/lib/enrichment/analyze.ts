@@ -29,10 +29,44 @@ const CATEGORY_DESCRIPTIONS: Record<string, string> = {
     "Additional content details and trigger warnings that don't fit the other categories (e.g., eating disorders, anti-obesity content, medical trauma, religious trauma).",
 };
 
+// Research-context budget for the prompt. Brave's extra_snippets add ~1k chars
+// per result; with ~30 results that would be ~30k chars, so results are
+// de-duplicated by URL and the extras are capped per result and in total.
+const MAX_EXTRA_SNIPPETS_PER_RESULT = 4;
+const MAX_SNIPPET_CHARS = 400;
+const MAX_RESEARCH_CHARS = 18_000;
+
+export function formatSearchResults(results: BookContext["searchResults"]): string {
+  const seen = new Set<string>();
+  const blocks: string[] = [];
+  let total = 0;
+  for (const r of results) {
+    if (r.url && seen.has(r.url)) continue;
+    if (r.url) seen.add(r.url);
+    let host = "";
+    try { host = r.url ? new URL(r.url).hostname.replace(/^www\./, "") : ""; } catch { /* bad url */ }
+    const lines = [`[${r.title}]${host ? ` (${host})` : ""}`, r.description];
+    for (const extra of (r.extraSnippets ?? []).slice(0, MAX_EXTRA_SNIPPETS_PER_RESULT)) {
+      const t = extra.trim();
+      if (t && t !== r.description) lines.push(t.length > MAX_SNIPPET_CHARS ? t.slice(0, MAX_SNIPPET_CHARS) + "…" : t);
+    }
+    const block = lines.join("\n");
+    if (total + block.length > MAX_RESEARCH_CHARS) {
+      // Keep at least the headline snippet of later results.
+      const short = lines.slice(0, 2).join("\n");
+      if (total + short.length > MAX_RESEARCH_CHARS) break;
+      blocks.push(short);
+      total += short.length;
+      continue;
+    }
+    blocks.push(block);
+    total += block.length;
+  }
+  return blocks.join("\n\n");
+}
+
 function buildPrompt(context: BookContext): string {
-  const searchSnippets = context.searchResults
-    .map((r) => `[${r.title}]\n${r.description}`)
-    .join("\n\n");
+  const searchSnippets = formatSearchResults(context.searchResults);
 
   const categoryList = TAXONOMY_KEYS.map(
     (key) => `- ${key}: ${CATEGORY_DESCRIPTIONS[key]}`

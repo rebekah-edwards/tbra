@@ -36,6 +36,11 @@ export async function braveSearch(
   const url = new URL(BRAVE_API_URL);
   url.searchParams.set("q", query);
   url.searchParams.set("count", String(count));
+  // extra_snippets returns up to 5 more passages per result at no extra call
+  // cost (verified on our plan 2026-12-18: ~4 extra passages, ~1,000 chars per
+  // result vs ~160 for the description). Thin ratings were mostly a lack of
+  // text reaching Grok, not a lack of search results.
+  url.searchParams.set("extra_snippets", "1");
 
   const res = await fetch(url.toString(), {
     headers: {
@@ -83,9 +88,10 @@ export async function braveSearch(
   const data = await res.json();
   const results = data.web?.results ?? [];
 
-  return results.map((r: { title: string; url: string; description: string }) => ({
+  return results.map((r: { title: string; url: string; description: string; extra_snippets?: string[] }) => ({
     title: r.title,
     url: r.url,
     description: r.description,
+    extraSnippets: Array.isArray(r.extra_snippets) ? r.extra_snippets : undefined,
   }));
 }

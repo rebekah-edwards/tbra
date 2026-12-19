@@ -21,7 +21,7 @@ import { searchLibraryOfCongress } from "./loc";
 import { searchBookBrainz } from "./bookbrainz";
 import { findNytMatch } from "./nyt";
 import { analyzeBookContent } from "./analyze";
-import type { BookContext } from "./types";
+import type { BookContext, BraveResult } from "./types";
 import {
   searchOpenLibrary,
   fetchOpenLibraryWork,
@@ -866,10 +866,19 @@ async function _enrichBookInner(bookId: string, options?: EnrichOptions): Promis
   // 2. Run Brave searches for content analysis (Grok needs these for summaries + ratings)
   // These 4-5 searches are ALWAYS run — they're essential for the app's core value prop.
   // Other Brave calls (metadata, covers, audiobook) are gated by skipBrave.
-  const searches: Promise<{ title: string; url: string; description: string }[]>[] = [
+  // Third query is genre-aware (2026-12-18). For romance/romantasy the reader
+  // community documents content as "spice level" and "tropes" (romance.io,
+  // StoryGraph, BookTok blogs), and the old "series reading order synopsis"
+  // query surfaced little that bears on ratings. Same number of Brave calls.
+  const genreText = `${genreNames.join(" ")} ${book.title}`.toLowerCase();
+  const isRomance = /romance|romantasy|new adult|erotic|love stor/.test(genreText);
+  const thirdQuery = isRomance
+    ? `${searchName} spice level tropes content warnings`
+    : `${searchName} book series reading order synopsis Goodreads`;
+  const searches: Promise<BraveResult[]>[] = [
     braveSearch(`${searchName} content warnings trigger warnings`, 8),
     braveSearch(`${searchName} book review content themes`, 8),
-    braveSearch(`${searchName} book series reading order synopsis Goodreads`, 6),
+    braveSearch(thirdQuery, 6),
     braveSearch(`${searchName} parent guide mature content sexual violence`, 5),
   ];
   // Run the supplemental description search when we have no description OR only a

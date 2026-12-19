@@ -2,6 +2,10 @@ export interface BraveResult {
   title: string;
   url: string;
   description: string;
+  /** Up to ~5 additional passages Brave pulls from the page (extra_snippets=1).
+   *  Several times more text than `description` alone — the main input to
+   *  content ratings for new/indie books that have only a handful of reviews. */
+  extraSnippets?: string[];
 }
 
 export interface BookContext {
