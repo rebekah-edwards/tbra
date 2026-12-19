@@ -20,11 +20,20 @@ config({ path: ".env.local" });
 
 import { existsSync, readFileSync, writeFileSync } from "fs";
 
+// This script does not use createGuardedTurso (it writes locally, then a
+// separate sync-push mirrors up), so nothing else claims a watchdog exemption
+// for it. A big TARGET_BOOKS run can exceed the 60-min launchd watchdog and be
+// SIGKILLed mid-import — silently, since the wrapper reports whatever it had.
+import { startWatchdogExemption } from "./lib/watchdog-exempt";
+
+startWatchdogExemption();
+
 import { db } from "../src/db";
 import { books, authors, bookAuthors, genres, bookGenres } from "../src/db/schema";
 import { eq, sql } from "drizzle-orm";
 import {
   searchOpenLibrary,
+  type OLSearchResult,
   fetchOpenLibraryWork,
   buildCoverUrl,
   normalizeGenres,
@@ -39,6 +48,7 @@ import { findCanonicalForEdition } from "../src/lib/enrichment/canonical-edition
 import { enrichBook } from "../src/lib/enrichment/enrich-book";
 import { NYT_LISTS, NYT_DELAY_MS, fetchNytList, upsertNytEntries } from "../src/lib/enrichment/nyt";
 import { findOrCreateAuthor } from "../src/lib/authors/find-or-create";
+import { assignBookSlug } from "../src/lib/utils/slugify";
 
 const NONFICTION_GENRES = new Set([
   "Nonfiction", "Biography", "Memoir", "Self-Help", "True Crime", "Philosophy",
@@ -486,20 +496,33 @@ const CHRISTIAN_NONFICTION_QUERIES = [
 // single night's volume budget.
 const CASCADE_LIMIT_PER_AUTHOR = 25;
 
+// Run-wide cap on hidden cascade stubs (2026-12-18). The nightly target now
+// counts only VISIBLE books, so a run imports more seed books than before; without
+// this cap the hidden-stub cascade (~90% of all rows added, none of them
+// searchable) would grow with it. Env CASCADE_MAX_PER_RUN overrides.
+const CASCADE_MAX_PER_RUN = Number(process.env.CASCADE_MAX_PER_RUN) || 500;
+let cascadeAddedThisRun = 0;
+
 async function importCascadeBooks(authorOlKeys: string[]): Promise<number> {
   let added = 0;
   for (const authorKey of authorOlKeys) {
+    if (cascadeAddedThisRun >= CASCADE_MAX_PER_RUN) break;
     await delay(350);
     const works = await fetchAuthorWorks(authorKey);
     let perAuthor = 0;
     for (const work of works) {
       if (perAuthor >= CASCADE_LIMIT_PER_AUTHOR) break;
+      if (cascadeAddedThisRun >= CASCADE_MAX_PER_RUN) break;
       const workKey = work.key;
       const existing = await db.query.books.findFirst({ where: eq(books.openLibraryKey, workKey) });
       if (existing) continue;
       // Resolve English title for foreign-language works
       const englishTitle = await findEnglishEditionTitle(workKey);
       const resolvedTitle = englishTitle ?? work.title;
+      // Some OL works come back with no title at all. Without this guard the
+      // whole cascade for the seed author throws (isLikelyNonEnglish does
+      // title.replace) and their remaining backlist is silently skipped.
+      if (!resolvedTitle) continue;
       // Cascade books are inserted as bare stubs (no ISBN/description/year), so
       // they must NOT enter the public catalog — that was the source of the
       // ~5k un-enrichable skeleton flood (2026-06-17). Skip junk/non-English
@@ -527,6 +550,7 @@ async function importCascadeBooks(authorOlKeys: string[]): Promise<number> {
       }
       added++;
       perAuthor++;
+      cascadeAddedThisRun++;
     }
   }
   return added;
@@ -541,9 +565,11 @@ interface ImportSeed {
   coverImageUrl?: string | null;
 }
 
-async function importBook(query: string, seed?: ImportSeed): Promise<number> {
+async function importBook(query: string, seed?: ImportSeed, preResolved?: OLSearchResult): Promise<number> {
   try {
-    const results = await searchOpenLibrary(query, 3);
+    // A caller that already holds the OpenLibrary search doc (the recent-releases
+    // lane) passes it in: re-searching by "title author" missed ~25% of them.
+    const results = preResolved ? [preResolved] : await searchOpenLibrary(query, 3);
     if (results.length === 0) {
       console.log(`  No results for: ${query}`);
       return 0;
@@ -629,6 +655,11 @@ async function importBook(query: string, seed?: ImportSeed): Promise<number> {
         if (olKey) authorOlKeys.push(olKey);
       }
     }
+
+    // Slug — public book URLs are slug-based. Until 2026-11-27 this lane never
+    // assigned one, so every book it published (~40/night) had slug=NULL and
+    // no shareable URL; scripts/backfill-null-slugs.ts cleared 4,037 of them.
+    await assignBookSlug(book.id, result.title, result.author_name?.[0] ?? "");
 
     // Genres
     for (const genreName of genreNames) {
@@ -811,6 +842,63 @@ async function fetchSubjectWorks(
   }
 }
 
+// ---------------------------------------------------------------------------
+// RECENT RELEASES (added 2026-12-18). The subject feeds above are sorted by
+// all-time reading-log count, so after a few months they are thousands of books
+// deep into old backlist; in the week of 12-11 only 5 of ~270 visible imports
+// were published 2024 or later, while what testers actually look up is new indie /
+// Kindle Unlimited romance and romantasy. This lane asks OpenLibrary's search API
+// for the most-read books FIRST PUBLISHED in the last ~2 years, per subject, in
+// English (e.g. romance → Onyx Storm, Grumpy Darling, Ana Huang, Rina Kent,
+// Navessa Allen). Free, no key, same OpenLibrary rate etiquette as the rest of
+// this script. Offsets persist per subject and wrap at RECENT_MAX_DEPTH so the
+// top of each list (where new releases appear) is rescanned every few nights.
+// Disable with DISABLE_RECENT=1. Share of the nightly target: RECENT_SHARE.
+// ---------------------------------------------------------------------------
+const RECENT_SUBJECTS: { subject: string; weight: number }[] = [
+  { subject: "romance", weight: 3 },
+  { subject: "fantasy", weight: 2 },
+  { subject: "romantasy", weight: 1 },
+  { subject: "new_adult", weight: 1 },
+  { subject: "young_adult_fiction", weight: 1 },
+  { subject: "thrillers", weight: 1 },
+  { subject: "mystery", weight: 1 },
+  { subject: "christian_fiction", weight: 1 },
+  { subject: "fiction", weight: 1 },
+];
+const RECENT_OFFSET_FILE = process.env.RECENT_OFFSET_FILE || "data/recent-offsets.json";
+const RECENT_PAGE_SIZE = 100;
+const RECENT_MAX_DEPTH = Number(process.env.RECENT_MAX_DEPTH) || 1000;
+const RECENT_YEARS_BACK = Number(process.env.RECENT_YEARS_BACK) || 1;
+
+type RecentWork = OLSearchResult;
+
+async function fetchRecentWorks(
+  subject: string,
+  offset: number,
+): Promise<{ works: RecentWork[]; numFound: number }> {
+  const year = new Date().getFullYear();
+  const q = `subject:${subject} first_publish_year:[${year - RECENT_YEARS_BACK} TO ${year + 1}] language:eng`;
+  const url =
+    `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&sort=readinglog` +
+    `&limit=${RECENT_PAGE_SIZE}&offset=${offset}` +
+    `&fields=key,title,author_name,author_key,first_publish_year,cover_i,isbn,number_of_pages_median`;
+  try {
+    const res = await fetch(url, { headers: OL_HEADERS });
+    if (!res.ok) {
+      console.warn(`  [recent:${subject}] HTTP ${res.status} at offset ${offset}`);
+      return { works: [], numFound: 0 };
+    }
+    const data: any = await res.json();
+    const works: RecentWork[] = (data.docs ?? [])
+      .filter((w: RecentWork) => w.key && w.title && !isJunkTitle(w.title) && !isLikelyNonEnglish(w.title));
+    return { works, numFound: data.numFound ?? 0 };
+  } catch (err) {
+    console.warn(`  [recent:${subject}] fetch failed at offset ${offset}:`, err);
+    return { works: [], numFound: 0 };
+  }
+}
+
 // NYT freshness source: the fetch/cache logic lives in the shared module
 // (src/lib/enrichment/nyt.ts) so the retroactive backfill script and the
 // enrichment pipeline reuse the exact same code. See the NYT loop in main().
@@ -820,12 +908,37 @@ async function bookCount(): Promise<number> {
   return Number(row.n);
 }
 
+// VISIBLE books only (2026-12-18). The target used to count every row, and ~90%
+// of what a night added were hidden import_only stubs that search never shows —
+// "500 a night" was really ~40 visible books. The target now measures what users
+// can actually find.
+async function visibleBookCount(): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(books)
+    .where(eq(books.visibility, "public"));
+  return Number(row.n);
+}
+
 async function main() {
   const startTime = Date.now();
-  const MAX_RUNTIME_MS = 5 * 60 * 60 * 1000; // 5 hours safety cap
+  // Graceful wall-clock ceiling, checked at the loop top. Default 300min (the
+  // long-standing hardcoded 5h); env-overridable to match description-refresh
+  // and enrich-content-700, whose lanes tune this per slot.
+  // Default lowered 300 → 150 on 2026-12-18: the target now counts visible books
+  // only, so a run works longer to reach it. Discovery starts 12:21 AM ET and must
+  // be pushed and done before description-refresh (3:00 AM ET) syncs — overlapping
+  // syncs silently revert each other's writes.
+  const MAX_RUNTIME_MIN = Number(process.env.MAX_RUNTIME_MIN) || 150;
+  const MAX_RUNTIME_MS = MAX_RUNTIME_MIN * 60 * 1000;
 
-  // Volume cap (NET books added, seed + cascade) — override via env TARGET_BOOKS
+  // Volume cap: net VISIBLE (public) books added — override via env TARGET_BOOKS.
   const TARGET_BOOKS = Number(process.env.TARGET_BOOKS) || 500;
+  // Attempt ceiling: importBook() calls (each = 1-3 OpenLibrary requests + a
+  // metadata-only enrichment that may spend Google Books). Stops a run that keeps
+  // finding only already-imported or hidden books from grinding until the clock.
+  const MAX_ATTEMPTS = Number(process.env.MAX_ATTEMPTS) || 2500;
+  let attempts = 0;
 
   let skipped = 0;
   let failed = 0;
@@ -835,11 +948,43 @@ async function main() {
   // author) that importBook never sees. A live COUNT(*) delta is the only honest
   // measure of how many net books a run has added.
   const startCount = await bookCount();
-  let imported = 0; // net books added since start (catalog delta)
-  console.log(`[nightly] Target: ${TARGET_BOOKS} net books; current catalog: ${startCount}`);
+  const startVisible = await visibleBookCount();
+  let imported = 0; // net VISIBLE books added since start
+  console.log(
+    `[nightly] Target: ${TARGET_BOOKS} net visible books; catalog ${startCount} (${startVisible} visible); ` +
+      `ceilings: ${MAX_RUNTIME_MIN}min, ${MAX_ATTEMPTS} attempts, ${CASCADE_MAX_PER_RUN} hidden cascade stubs`,
+  );
+  const refresh = async () => { imported = (await visibleBookCount()) - startVisible; };
 
   const overBudget = () =>
-    imported >= TARGET_BOOKS || Date.now() - startTime > MAX_RUNTIME_MS;
+    imported >= TARGET_BOOKS || attempts >= MAX_ATTEMPTS || Date.now() - startTime > MAX_RUNTIME_MS;
+
+  // Hard backstop. The ceiling above is only consulted BETWEEN books, so a
+  // single enrichBook() wedged on a stuck socket would stall the run forever
+  // and the chained `&& sync-incremental.sh push` would never fire — the run's
+  // completed work would sit unpushed until someone noticed. This unref'd timer
+  // guarantees an exit. Exit 0, NOT an error, so the push still runs and
+  // persists whatever landed. Same shape as description-refresh.ts.
+  const deadline = setTimeout(async () => {
+    console.error(
+      `\n[nightly] HARD CEILING hit (${MAX_RUNTIME_MIN}min) mid-book — exiting 0 so push can run.`,
+    );
+    // Belt and braces: the summary below awaits a query, so a wedged DB would
+    // keep us alive past the ceiling we just declared. Guarantee the exit.
+    setTimeout(() => process.exit(0), 10_000).unref();
+    // Re-read the catalog rather than trusting `imported`: the wedged book may
+    // have committed rows (and its cascade) after the last loop-top refresh.
+    try {
+      const finalCount = await bookCount();
+      console.error(
+        `[nightly] Partial run: catalog ${startCount} → ${finalCount} (+${finalCount - startCount}), Skipped: ${skipped}, Failed: ${failed}`,
+      );
+    } catch {
+      console.error(`[nightly] Partial run: ~${imported} added (count unavailable)`);
+    }
+    process.exit(0);
+  }, MAX_RUNTIME_MS);
+  deadline.unref();
 
   // ---- FRESHNESS SOURCE: NYT bestsellers (runs first when a key is set) ----
   // For each current list we (1) cache every entry into nyt_bestsellers so
@@ -868,7 +1013,8 @@ async function main() {
           isbn10: e.isbn10,
           coverImageUrl: e.bookImage,
         });
-        if (added > 0) imported = (await bookCount()) - startCount;
+        attempts++;
+        if (added > 0) await refresh();
         else skipped++;
         await delay(500);
       }
@@ -878,6 +1024,48 @@ async function main() {
     console.log(`[nightly] NYT source disabled (DISABLE_NYT=1)`);
   } else {
     console.log(`[nightly] NYT_API_KEY not set — skipping NYT bestsellers source`);
+  }
+
+  // ---- RECENT RELEASES: most-read books of the last ~2 years ----
+  if (process.env.DISABLE_RECENT !== "1") {
+    const share = Math.min(1, Math.max(0, Number(process.env.RECENT_SHARE ?? 0.5)));
+    const recentBudget = imported + Math.round(TARGET_BOOKS * share);
+    let recentOffsets: Record<string, number> = {};
+    try {
+      if (existsSync(RECENT_OFFSET_FILE)) recentOffsets = JSON.parse(readFileSync(RECENT_OFFSET_FILE, "utf8"));
+    } catch { /* start fresh */ }
+    const recentSubjects = seededShuffle(
+      RECENT_SUBJECTS.flatMap(({ subject, weight }) => Array(weight).fill(subject)),
+    );
+    console.log(`\n[nightly] Recent releases: up to ${recentBudget - imported} visible books`);
+    for (const subject of recentSubjects) {
+      if (overBudget() || imported >= recentBudget) break;
+      const offset = recentOffsets[subject] ?? 0;
+      const { works, numFound } = await fetchRecentWorks(subject, offset);
+      await delay(500);
+      const next = offset + RECENT_PAGE_SIZE;
+      recentOffsets[subject] = next >= Math.min(numFound, RECENT_MAX_DEPTH) ? 0 : next;
+      try { writeFileSync(RECENT_OFFSET_FILE, JSON.stringify(recentOffsets, null, 2)); } catch { /* non-fatal */ }
+      console.log(`\n[recent:${subject}] offset ${offset} → ${works.length} works (of ${numFound})`);
+      for (const work of works) {
+        if (overBudget() || imported >= recentBudget) break;
+        // Cheap local check first — most of the top of each list is already in
+        // the catalog, and importBook() would spend an OpenLibrary search to learn that.
+        const known = await db.query.books.findFirst({
+          where: eq(books.openLibraryKey, work.key),
+          columns: { id: true },
+        });
+        if (known) { skipped++; continue; }
+        const author = work.author_name?.[0];
+        const query = author ? `${work.title} ${author}` : work.title;
+        console.log(`[${imported}/${TARGET_BOOKS}] (recent) ${query}`);
+        const added = await importBook(query, undefined, work);
+        attempts++;
+        if (added > 0) await refresh();
+        else skipped++;
+        await delay(500);
+      }
+    }
   }
 
   // ---- PRIMARY ENGINE: paginated subject feeds ----
@@ -907,7 +1095,8 @@ async function main() {
       const query = work.authorName ? `${work.title} ${work.authorName}` : work.title;
       console.log(`[${imported}/${TARGET_BOOKS}] ${query}`);
       const added = await importBook(query);
-      if (added > 0) imported = (await bookCount()) - startCount;
+      attempts++;
+        if (added > 0) await refresh();
       else skipped++;
       await delay(500);
     }
@@ -931,14 +1120,21 @@ async function main() {
       if (overBudget()) break;
       console.log(`[${imported}/${TARGET_BOOKS}] ${query}`);
       const added = await importBook(query);
-      if (added > 0) imported = (await bookCount()) - startCount;
+      attempts++;
+        if (added > 0) await refresh();
       else skipped++;
       await delay(500);
     }
   }
 
-  const finalCount = (await db.select({ id: books.id }).from(books)).length;
-  console.log(`\n[nightly] Done! Net added: ${imported}, Skipped: ${skipped}, Failed: ${failed}`);
+  const finalCount = await bookCount();
+  const finalVisible = await visibleBookCount();
+  const stopReason = imported >= TARGET_BOOKS ? "target reached"
+    : attempts >= MAX_ATTEMPTS ? `attempt ceiling (${MAX_ATTEMPTS})`
+    : Date.now() - startTime > MAX_RUNTIME_MS ? `runtime ceiling (${MAX_RUNTIME_MIN}min)`
+    : "sources exhausted";
+  console.log(`\n[nightly] Done (${stopReason})! Net visible added: ${imported}, Attempts: ${attempts}, Skipped: ${skipped}, Failed: ${failed}`);
+  console.log(`[nightly] Visible: ${startVisible} → ${finalVisible} (+${finalVisible - startVisible}); hidden cascade stubs: ${cascadeAddedThisRun}`);
   console.log(`[nightly] Catalog: ${startCount} → ${finalCount} (+${finalCount - startCount})`);
   process.exit(0);
 }
